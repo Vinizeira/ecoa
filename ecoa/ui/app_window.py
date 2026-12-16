@@ -101,12 +101,14 @@ class PremiumUI(QObject):
     requestSettings = pyqtSignal(object)      # dict, see module docstring
     viewChanged = pyqtSignal(str)
 
-    def __init__(self, cfg: "UIConfig | None" = None, parent: "QObject | None" = None) -> None:
+    def __init__(self, cfg: "UIConfig | None" = None, parent: "QObject | None" = None,
+                 hotkeys: Any = None) -> None:
         require_qt()
         if QApplication.instance() is None:
             raise RuntimeError("Create a QApplication before PremiumUI")
         super().__init__(parent)
         self.cfg = cfg
+        self.hotkeys = hotkeys
         self._settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
         self._prefs = self._load_prefs()
         self._state = "loading"
@@ -146,7 +148,37 @@ class PremiumUI(QObject):
             "opacity": max(0.4, min(1.0, opacity)),
             "theme": theme if theme in THEMES else "dark",
             "accent": str(s.value("settings/accent", DEFAULT_ACCENT) or DEFAULT_ACCENT),
+            "push_to_talk": str(s.value(
+                "settings/push_to_talk", getattr(self.hotkeys, "push_to_talk", "<ctrl>+<alt>+<space>"))),
+            "toggle_listen": str(s.value(
+                "settings/toggle_listen", getattr(self.hotkeys, "toggle_listen", "<ctrl>+<alt>+l"))),
+            "push_to_talk_qt": self._qt_shortcut(str(s.value(
+                "settings/push_to_talk", getattr(self.hotkeys, "push_to_talk", "<ctrl>+<alt>+<space>"))),
+                "Ctrl+Alt+Space"),
+            "toggle_listen_qt": self._qt_shortcut(str(s.value(
+                "settings/toggle_listen", getattr(self.hotkeys, "toggle_listen", "<ctrl>+<alt>+l"))),
+                "Ctrl+Alt+L"),
+            "toggle_visibility": str(s.value(
+                "settings/toggle_visibility", getattr(self.hotkeys, "toggle_visibility", "<ctrl>+<alt>+h"))),
+            "toggle_visibility_qt": self._qt_shortcut(str(s.value(
+                "settings/toggle_visibility", getattr(self.hotkeys, "toggle_visibility", "<ctrl>+<alt>+h"))),
+                "Ctrl+Alt+H"),
         }
+
+    @staticmethod
+    def _qt_shortcut(value: str, fallback: str) -> str:
+        import re
+        text = value.lower()
+        for src, dst in (("<ctrl>", "Ctrl"), ("<alt>", "Alt"), ("<shift>", "Shift"),
+                         ("<cmd>", "Meta"), ("<space>", "Space"), ("<enter>", "Enter"),
+                         ("<esc>", "Esc"), ("<tab>", "Tab"), ("<backspace>", "Backspace"),
+                         ("<delete>", "Delete"), ("<up>", "Up"), ("<down>", "Down"),
+                         ("<left>", "Left"), ("<right>", "Right")):
+            text = text.replace(src, dst)
+        text = re.sub(r"<f(\d+)>", r"F\1", text)
+        text = text.replace("<", "").replace(">", "")
+        text = text.replace("+", "+")
+        return text if "+" in text else fallback
 
     def _save_prefs(self) -> None:
         s = self._settings
@@ -156,6 +188,9 @@ class PremiumUI(QObject):
         s.setValue("settings/opacity", float(p["opacity"]))
         s.setValue("settings/theme", p["theme"])
         s.setValue("settings/accent", p["accent"])
+        s.setValue("settings/push_to_talk", p["push_to_talk"])
+        s.setValue("settings/toggle_listen", p["toggle_listen"])
+        s.setValue("settings/toggle_visibility", p["toggle_visibility"])
         s.sync()
 
     def _theme_from(self, prefs: dict[str, Any]) -> Theme:
@@ -202,9 +237,11 @@ class PremiumUI(QObject):
             group.addAction(act)
             self.menu.addAction(act)
             act.triggered.connect(lambda _c=False, v=view: self.set_view(v))
-        self._act_side = self.menu.addAction("Dock on left edge")
-        self._act_side.triggered.connect(
-            lambda *_: self.dock.set_side("left" if self.dock.side == "right" else "right"))
+        corner_menu = self.menu.addMenu("Full view corner")
+        for corner, label in (("top-left", "Top left"), ("top-right", "Top right"),
+                              ("bottom-left", "Bottom left"), ("bottom-right", "Bottom right")):
+            action = corner_menu.addAction(label)
+            action.triggered.connect(lambda _checked=False, c=corner: self.dock.set_corner(c))
         self._act_visible = self.menu.addAction("Hide")
         self._act_visible.triggered.connect(lambda *_: self.setVisible(not self._visible))
         self.menu.addSeparator()
@@ -458,7 +495,6 @@ class PremiumUI(QObject):
         self._act_mode.setText("Switch to overlay mode" if self._mode == "typing" else "Switch to typing mode")
         self._act_focus.setChecked(self._view == "focus")
         self._act_docked.setChecked(self._view == "docked")
-        self._act_side.setText("Dock on right edge" if self.dock.side == "left" else "Dock on left edge")
         self._act_visible.setText("Hide" if self._visible else "Show")
         self._act_copy.setEnabled(bool(self.last_text))
 
@@ -493,7 +529,8 @@ class PremiumUI(QObject):
         self._save_prefs()
         apply_theme(self._theme_from(self._prefs))
         self.requestSettings.emit({k: self._prefs.get(k) for k in
-                                   ("model_size", "language", "opacity", "theme", "accent")})
+                                   ("model_size", "language", "opacity", "theme", "accent",
+                                    "push_to_talk", "toggle_listen", "toggle_visibility")})
         self.toast("Settings saved", "success", 1800)
 
     @guarded

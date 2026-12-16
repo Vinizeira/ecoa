@@ -21,6 +21,7 @@ widget outside the GUI thread — every cross-thread hop is a queue or a Qt sign
 from __future__ import annotations
 
 import argparse
+import copy
 import logging
 import queue
 import sys
@@ -92,12 +93,15 @@ class Orchestrator:
         self._lock = threading.RLock()
         self._ready = threading.Event()          # model loaded
         self._stop = threading.Event()           # app shutting down
+        self._model_reload_lock = threading.Lock()
+        self._model_generation = 0
         self._listening = False
         self._ptt_active = False
         self._last_final = ""                    # for overlap de-dup + prompt context
         self._last_final_text: str | None = None # for "copy last"
         self._partials_enabled = True            # disabled automatically under overload
         self._slow_streak = 0
+        self._live_typing_utterances: set[int] = set()
 
         self._infer_thread = threading.Thread(target=self._inference_loop,
                                               name="inference", daemon=True)
@@ -106,7 +110,13 @@ class Orchestrator:
     def start(self) -> None:
         self.segmenter.start()        # idles on an empty frame queue until the mic opens
         self._infer_thread.start()
-        threading.Thread(target=self._load_model, name="model-loader", daemon=True).start()
+        initial_transcriber = self.transcriber
+        initial_generation = self._model_generation
+        threading.Thread(
+            target=lambda: self._load_model(
+                transcriber=initial_transcriber, generation=initial_generation),
+            name="model-loader", daemon=True,
+        ).start()
 
         hk = self.hotkeys
         hk.on("toggle_listen", self.toggle_listen)
@@ -130,20 +140,35 @@ class Orchestrator:
             except Exception:  # shutdown must always complete
                 log.exception("error during shutdown (%s)", getattr(fn, "__qualname__", fn))
 
-    def _load_model(self) -> None:
+    def _load_model(self, *, transcriber: Transcriber | None = None,
+                    warmup: bool = True, generation: int | None = None) -> None:
         """Runs on a background thread so the overlay is interactive immediately."""
-        try:
-            self.transcriber.load()
-            self.transcriber.warmup()     # first real inference would otherwise pay ~1-2 s
-            self._ready.set()
-            self.bridge.status.emit(StatusEvent(AppState.READY, "Ready",
-                                                detail=self._hotkey_hint()))
-            self.bridge.toast.emit(f"Ready — {self._hotkey_hint()}", "info")
-            self._maybe_hint_gpu()
-        except Exception as exc:
-            log.exception("model load failed")
-            self.bridge.status.emit(StatusEvent(AppState.ERROR, "Model failed to load", str(exc)))
-            self.bridge.toast.emit(f"Model failed to load: {exc}", "error")
+        target = transcriber or self.transcriber
+        # Serialize initial load and settings reloads. Rapid setting changes can
+        # otherwise construct several large models at once and compete for disk,
+        # CPU, GPU memory, and the inference lock.
+        with self._model_reload_lock:
+            if generation is not None and generation != self._model_generation:
+                return
+            try:
+                target.load()
+                if generation is not None and generation != self._model_generation:
+                    return
+                # Warmup is useful at startup, but repeating a full inference on
+                # every model switch makes the app appear stuck after weights load.
+                if warmup:
+                    target.warmup()
+                self._ready.set()
+                self.bridge.status.emit(StatusEvent(AppState.READY, "Ready",
+                                                    detail=self._hotkey_hint()))
+                self.bridge.toast.emit(f"Ready — {self._hotkey_hint()}", "info")
+                self._maybe_hint_gpu()
+            except Exception as exc:
+                if generation is not None and generation != self._model_generation:
+                    return
+                log.exception("model load failed")
+                self.bridge.status.emit(StatusEvent(AppState.ERROR, "Model failed to load", str(exc)))
+                self.bridge.toast.emit(f"Model failed to load: {exc}", "error")
 
     def _maybe_hint_gpu(self) -> None:
         """One-time toast: NVIDIA GPU present, but running on CPU because CUDA libs are missing."""
@@ -244,29 +269,54 @@ class Orchestrator:
                 self.bridge.mode.emit(self.mode)
 
     def apply_settings(self, prefs: dict) -> None:
-        """Settings dialog saved: reload Whisper in the background if model/language changed.
+        """Apply model, language and hotkey preferences saved in Settings.
 
-        Opacity/theme are applied by the UI itself; only engine settings land here.
+        Opacity/theme are applied by the UI itself; model and hotkeys land here.
         """
         model = prefs.get("model_size") or self.cfg.model.model_size
         lang = prefs.get("language", self.cfg.model.language)
-        if model == self.cfg.model.model_size and lang == self.cfg.model.language:
+        push_to_talk = prefs.get("push_to_talk", self.cfg.hotkeys.push_to_talk)
+        toggle_listen = prefs.get("toggle_listen", self.cfg.hotkeys.toggle_listen)
+        toggle_visibility = prefs.get("toggle_visibility", self.cfg.hotkeys.toggle_visibility)
+        model_changed = model != self.cfg.model.model_size or lang != self.cfg.model.language
+        hotkeys_changed = (push_to_talk != self.cfg.hotkeys.push_to_talk
+                           or toggle_listen != self.cfg.hotkeys.toggle_listen
+                           or toggle_visibility != self.cfg.hotkeys.toggle_visibility)
+        if not model_changed and not hotkeys_changed:
             return
         self.cfg.model.model_size, self.cfg.model.language = model, lang
+        self.cfg.hotkeys.push_to_talk = push_to_talk
+        self.cfg.hotkeys.toggle_listen = toggle_listen
+        self.cfg.hotkeys.toggle_visibility = toggle_visibility
         try:
             self.cfg.save()                  # persist so the next launch uses the choice
         except OSError:
             log.exception("could not save config")
+        if hotkeys_changed:
+            try:
+                self.hotkeys.stop()
+                self.hotkeys.start()
+                self.bridge.toast.emit("Keyboard shortcuts updated", "success")
+            except Exception as exc:
+                log.exception("could not restart global hotkeys")
+                self.bridge.toast.emit(f"Could not update keyboard shortcuts: {exc}", "error")
+        if not model_changed:
+            return
         was_listening = self._listening
         if was_listening:
             self.stop_listening()
         self._ready.clear()                  # inference loop waits while we swap models
         self.bridge.status.emit(StatusEvent(AppState.LOADING, f"Carregando modelo {model}…"))
-        self.transcriber = Transcriber(self.cfg.model, on_status=self.bridge.status.emit)
+        with self._lock:
+            self._model_generation += 1
+            generation = self._model_generation
+        candidate = Transcriber(copy.deepcopy(self.cfg.model), on_status=self.bridge.status.emit)
+        self.transcriber = candidate
 
         def _reload() -> None:
-            self._load_model()
-            if was_listening and self._ready.is_set():
+            self._load_model(transcriber=candidate, warmup=False, generation=generation)
+            if (generation == self._model_generation and was_listening
+                    and self._ready.is_set()):
                 self.start_listening()
 
         threading.Thread(target=_reload, name="model-reloader", daemon=True).start()
@@ -330,17 +380,25 @@ class Orchestrator:
             self.bridge.status.emit(StatusEvent(back, back.value.capitalize()))
         if not ev.text:
             if seg.is_final:      # clear the grey partial preview
+                if seg.utterance_id in self._live_typing_utterances or self.mode == "typing":
+                    self.typer.finalize_partial(seg.utterance_id, "")
+                self._live_typing_utterances.discard(seg.utterance_id)
                 self.bridge.transcript.emit(ev)
             return
 
+        if seg.is_final:
+            if seg.utterance_id in self._live_typing_utterances or self.mode == "typing":
+                self.typer.finalize_partial(seg.utterance_id, ev.text)
+            self._live_typing_utterances.discard(seg.utterance_id)
+        elif self.mode == "typing":
+            self._live_typing_utterances.add(seg.utterance_id)
+            self.typer.update_partial(seg.utterance_id, ev.text)
         self.bridge.transcript.emit(ev)
         if not seg.is_final:
             return
 
         self._last_final = (self._last_final + " " + ev.text).strip()[-1000:]
         self._last_final_text = ev.text
-        if self.mode == "typing":
-            self.typer.type_text(ev.text)
         try:
             self.store.add(ev, self.mode)
         except Exception:
@@ -506,7 +564,7 @@ def main(argv: list[str] | None = None) -> int:
     orch = Orchestrator(cfg)
     if args.ui == "premium":
         from .ui import PremiumUI            # lazy: classic mode never loads the glass UI
-        gui = PremiumUI(cfg.ui)
+        gui = PremiumUI(cfg.ui, hotkeys=cfg.hotkeys)
         gui.requestSettings.connect(orch.apply_settings)
     else:
         gui = OverlayGUI(cfg.ui)
