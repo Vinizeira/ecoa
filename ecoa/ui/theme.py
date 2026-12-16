@@ -53,7 +53,7 @@ def chevron_url(color_hex: str) -> str:
     (``<ECOA_HOME>/cache``). Returns ``none`` if it cannot be written.
     """
     try:
-        from ecoa.config import APP_DIR
+        from ecoa.infrastructure.paths import APP_DIR
         d = Path(APP_DIR) / "cache"
         d.mkdir(parents=True, exist_ok=True)
         f = d / f"chevron-{color_hex.lstrip('#').upper()}.svg"

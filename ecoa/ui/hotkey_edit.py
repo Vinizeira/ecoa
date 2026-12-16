@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ecoa.hotkeys import format_combo
+from ecoa.infrastructure.hotkeys import format_combo
 
 from .ui_components import QT_AVAILABLE, guarded, require_qt
 

@@ -56,7 +56,7 @@ import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable
 
-from ecoa.hotkeys import format_combo
+from ecoa.infrastructure.hotkeys import format_combo
 
 from .theme import ASSETS_DIR, DEFAULT_ACCENT, MOTION, THEMES, Theme, apply_theme, current_theme, to_hex
 from .ui_components import QT_AVAILABLE, guarded, require_qt
@@ -74,8 +74,8 @@ from . import gpu_hint
 from .updates import KEY_AUTO, UpdateController
 
 if TYPE_CHECKING:
-    from ecoa.config import HotkeyConfig, ModelConfig, UIConfig
-    from ecoa.events import StatusEvent, TranscriptEvent
+    from ecoa.application.settings import HotkeyConfig, ModelConfig, UIConfig
+    from ecoa.application.contracts import StatusEvent, TranscriptEvent
 
 log = logging.getLogger(__name__)
 
@@ -732,7 +732,7 @@ class PremiumUI(QObject):
     # ------------------------------------------------------------------ updates
     def start_update_check_soon(self, delay_ms: int = 8000) -> bool:
         """Automatic check at startup (installed build only, unless ECOA_UPDATE_CHECK=1)."""
-        from ecoa import updater
+        from ecoa.infrastructure import updater
         if not updater.updates_supported() or not self._prefs.get("auto_update_check", True):
             log.info("update check at startup: off")
             return False
@@ -741,7 +741,7 @@ class PremiumUI(QObject):
 
     @guarded
     def check_for_updates(self, manual: bool = True) -> None:
-        from ecoa import updater
+        from ecoa.infrastructure import updater
         if not updater.updates_supported():
             self.toast("As atualizações automáticas valem para o Ecoa instalado", "info", 3500)
             return
@@ -812,7 +812,7 @@ class PremiumUI(QObject):
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QDesktopServices
 
-        from ecoa import updater
+        from ecoa.infrastructure import updater
         info = self.updates.info
         url = info.page_url if info is not None else updater.RELEASES_URL
         if updater.is_allowed_url(url):
@@ -855,7 +855,7 @@ class PremiumUI(QObject):
 
     @guarded
     def _on_model_download_finished(self, model_id: str, error: str) -> None:
-        from ecoa.model_catalog import find_spec
+        from ecoa.infrastructure.model_catalog import find_spec
         spec = find_spec(model_id)
         name = spec.name if spec else model_id
         if not error:

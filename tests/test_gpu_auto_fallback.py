@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 
-from ecoa import transcriber as tr  # noqa: E402
+from ecoa.infrastructure import transcriber as tr  # noqa: E402
 from ecoa.config import ModelConfig  # noqa: E402
 
 
