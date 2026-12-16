@@ -21,13 +21,9 @@
 
 ## 🎬 Demo
 
-<p align="center">
-  <a href="docs/media/ecoa-launch.mp4">
-    <img src="docs/images/readme-video.png" alt="Watch the Ecoa demo video (2 min)" width="100%">
-  </a>
-</p>
+https://github.com/user-attachments/assets/542594f9-ec1d-4e0c-a46b-dcc03bc32240
 
-<p align="center"><sub>2-minute walkthrough: the real app transcribing on a local GPU, the overlay and typing modes, the docked view and privacy. <a href="docs/media/ecoa-launch.mp4">Watch the video</a>.</sub></p>
+<p align="center"><sub>2-minute walkthrough: the real app transcribing on a local GPU, the overlay and typing modes, the docked view and privacy. Can't see the player? <a href="https://raw.githubusercontent.com/Vinizeira/ecoa/develop/docs/media/ecoa-launch.mp4">Download the MP4</a>.</sub></p>
 
 ---
 
