@@ -1347,9 +1347,9 @@ class TranscriptionLabel(QWidget):
             if k == "partial":
                 font, color = ui_font(self._font_px, italic=True), th.rgba("text_muted")
             else:
-                s = ease_in_out_sine(self._settle)
-                font = ui_font(self._font_px, QFont.Weight.Medium if s < 0.5 else QFont.Weight.Normal)
-                color = mix(th.rgba("accent_text"), th.rgba("text"), s)
+                # Finals are plain text colour (white on dark); only the provisional partial is grey italic.
+                font = ui_font(self._font_px, QFont.Weight.Normal)
+                color = th.rgba("text")
             fm = QFontMetricsF(font)
             elided = fm.elidedText(txt, Qt.TextElideMode.ElideLeft, rect.width())
             p.setFont(font)
@@ -1367,6 +1367,122 @@ class TranscriptionLabel(QWidget):
         if self._single:
             return QSize(240, int(QFontMetricsF(self._font).height() + 8))
         return QSize(320, max(self.minimumHeight(), 40))
+
+
+# =========================================================================== ElidedLabel
+class ElidedLabel(QWidget):
+    """One-line label that elides with "…" instead of being cut mid-glyph or forcing the window wider."""
+
+    def __init__(self, text: str = "", parent: "QWidget | None" = None, *, px: int = 12,
+                 color_role: str = "text_secondary") -> None:
+        require_qt()
+        super().__init__(parent)
+        self._text = text
+        self._px = px
+        self._role = color_role
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(int(QFontMetricsF(ui_font(px)).height()) + 2)
+        subscribe_weak(self._on_theme)
+
+    def setText(self, text: str) -> None:  # noqa: N802 - QLabel-like API
+        if text != self._text:
+            self._text = text
+            self.update()
+
+    def text(self) -> str:
+        return self._text
+
+    def minimumSizeHint(self) -> "QSize":  # noqa: N802
+        return QSize(0, self.height())
+
+    def sizeHint(self) -> "QSize":  # noqa: N802
+        return QSize(int(QFontMetricsF(ui_font(self._px)).horizontalAdvance(self._text)) + 2, self.height())
+
+    def _on_theme(self, _t: Theme) -> None:
+        self.update()
+
+    @guarded
+    def paintEvent(self, _event: Any) -> None:  # noqa: N802
+        p = QPainter(self)
+        font = ui_font(self._px)
+        p.setFont(font)
+        p.setPen(qcolor(current_theme().rgba(self._role)))
+        elided = QFontMetricsF(font).elidedText(self._text, Qt.TextElideMode.ElideRight, self.width())
+        p.drawText(QRectF(self.rect()), enum_int(Qt.AlignmentFlag.AlignVCenter, Qt.AlignmentFlag.AlignLeft), elided)
+        p.end()
+
+
+# =========================================================================== ProgressStrip
+class ProgressStrip(QWidget):
+    """4 px progress bar: determinate (``set_value(0..1)``) or indeterminate (``set_value(None)``).
+
+    The indeterminate sweep runs a 33 ms timer only while visible *and* indeterminate.
+    """
+
+    def __init__(self, parent: "QWidget | None" = None) -> None:
+        require_qt()
+        super().__init__(parent)
+        self._value: float | None = None
+        self._t0 = time.monotonic()
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self.update)
+        self.setFixedHeight(4)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        subscribe_weak(self._on_theme)
+
+    def set_value(self, value: float | None) -> None:
+        self._value = None if value is None else max(0.0, min(1.0, float(value)))
+        self._sync()
+        self.update()
+
+    @property
+    def indeterminate(self) -> bool:
+        return self._value is None
+
+    def _sync(self) -> None:
+        if self._value is None and self.isVisible():
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
+
+    def _on_theme(self, _t: Theme) -> None:
+        self.update()
+
+    @guarded
+    def showEvent(self, event: Any) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._sync()
+
+    @guarded
+    def hideEvent(self, event: Any) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
+
+    @guarded
+    def paintEvent(self, _event: Any) -> None:  # noqa: N802
+        th = current_theme()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect())
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor(th.rgba("input_border")))
+        p.drawRoundedRect(r, 2, 2)
+        if self._value is None:
+            w = r.width() * 0.3
+            x = ((time.monotonic() - self._t0) % 1.4) / 1.4 * (r.width() + w) - w
+            bar = QRectF(max(0.0, x), 0, min(w, x + w, r.width() - x) if x < 0 else min(w, r.width() - x), r.height())
+        else:
+            bar = QRectF(0, 0, r.width() * self._value, r.height())
+        if bar.width() > 0:
+            g = QLinearGradient(bar.topLeft(), bar.topRight())
+            g.setColorAt(0.0, qcolor(th.rgba("accent")))
+            g.setColorAt(1.0, qcolor(th.rgba("accent_2")))
+            p.setBrush(QBrush(g))
+            p.drawRoundedRect(bar, 2, 2)
+        p.end()
 
 
 # =========================================================================== Toast

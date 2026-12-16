@@ -181,11 +181,15 @@ def paint_placeholder(p: "QPainter", rect: "QRectF", state: str = "idle", t: flo
 class MascotView(QWidget):
     """Square widget that shows the mascot for a state (see module docstring)."""
 
-    def __init__(self, size: int = 96, parent: "QWidget | None" = None, *, bob: bool = True) -> None:
+    def __init__(self, size: int = 96, parent: "QWidget | None" = None, *, bob: bool = True,
+                 idle_pose: str = "idle", halo: bool = True) -> None:
         require_qt()
         super().__init__(parent)
         self._size = int(size)
-        self._state = "idle"
+        self._idle_pose = idle_pose if idle_pose in MASCOT_STATES else "idle"   # e.g. peek / hanging
+        self._halo = halo
+        self._standby = False
+        self._state = self._idle_pose
         self._prev = ""
         self._fade = 1.0                       # 0 -> 1 cross-fade progress
         self._bob_on = bob
@@ -246,6 +250,9 @@ class MascotView(QWidget):
     def apply_app_state(self, app_state: str) -> None:
         """Feed the AppState key; handles the 60 s sleep timer."""
         self._app_state = str(app_state).lower()
+        if self._app_state in ("listening", "speaking"):      # never keep a happy flash over listening
+            self._success = False
+            self._success_timer.stop()
         if self._app_state == "ready":
             if self.isVisible() and not self._asleep:
                 self._sleep_timer.start()
@@ -262,8 +269,16 @@ class MascotView(QWidget):
         self._success_timer.start()
         self._refresh()
 
+    @guarded
+    def set_standby(self, standby: bool) -> None:
+        """Model unloaded / waiting: show the sleeping Eco while ready."""
+        if standby != self._standby:
+            self._standby = standby
+            self._refresh()
+
     def _refresh(self) -> None:
-        self.set_state(mascot_state_for(self._app_state, asleep=self._asleep, success=self._success))
+        state = mascot_state_for(self._app_state, asleep=self._asleep or self._standby, success=self._success)
+        self.set_state(self._idle_pose if state == "idle" else state)
 
     @guarded
     def _fall_asleep(self) -> None:
@@ -385,6 +400,8 @@ class MascotView(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         full = QRectF(0, 0, self._size, self._size)
+        if self._halo:
+            self._paint_halo(p)
         p.translate(0, bob)
         if self._state == "speaking" and self._fade >= 1.0:
             self._scaled(p, 1.0 + 0.025 * math.sin(2 * math.pi * t / 0.7))   # the art is static: pulse it
@@ -404,6 +421,20 @@ class MascotView(QWidget):
         else:
             self._draw_state(p, self._state, full, t)
         p.end()
+
+    def _paint_halo(self, p: "QPainter") -> None:
+        """Soft light disc behind the art: the navy body would otherwise vanish on dark glass."""
+        th = current_theme()
+        c = QPointF(self._size / 2.0, self._size * 0.52)
+        r = self._size * 0.5
+        g = QRadialGradient(c, r)
+        base = th.rgba("accent")
+        g.setColorAt(0.0, QColor(base[0], base[1], base[2], 58 if th.is_dark else 40))
+        g.setColorAt(0.65, QColor(base[0], base[1], base[2], 26 if th.is_dark else 18))
+        g.setColorAt(1.0, QColor(base[0], base[1], base[2], 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(g))
+        p.drawEllipse(c, r, r)
 
     def _scaled(self, p: "QPainter", k: float) -> None:
         c = self._size / 2.0

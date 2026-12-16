@@ -18,10 +18,12 @@ from typing import Any
 from ecoa.hotkeys import combo_labels
 
 from .mascot import MascotView
-from .ui_components import QT_AVAILABLE, guarded, require_qt
+from .theme import current_theme
+from .ui_components import QT_AVAILABLE, ProgressStrip, guarded, qcolor, require_qt, subscribe_weak
 
 if QT_AVAILABLE:
-    from PyQt6.QtCore import Qt, pyqtSignal
+    from PyQt6.QtCore import QPointF, Qt, pyqtSignal
+    from PyQt6.QtGui import QIcon, QPainter, QPixmap
     from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 else:  # pragma: no cover
     class QWidget:  # type: ignore[no-redef]
@@ -104,7 +106,7 @@ _COPY: dict[str, tuple[str, str, str]] = {
     "speaking": ("Pode falar, eu tô ouvindo.", "Eu transcrevo tudo em tempo real, direto no seu computador.",
                  "Pausar"),
     "processing": ("Transcrevendo…", "Quase lá.", ""),
-    "error": ("Algo deu errado", "Verifique o microfone e tente de novo.", "Tentar de novo"),
+    "error": ("Algo deu errado", "", "Tentar de novo"),
 }
 
 
@@ -121,7 +123,7 @@ class EmptyState(QWidget):
         lay.setContentsMargins(16, 16, 16, 16)
         lay.setSpacing(12)
         lay.addStretch(1)
-        self.mascot = MascotView(mascot_size, self)
+        self.mascot = MascotView(mascot_size, self, idle_pose="hanging")
         lay.addWidget(self.mascot, 0, Qt.AlignmentFlag.AlignHCenter)
         self.title = _role(QLabel("Pronto quando você estiver"), "display")
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -131,6 +133,10 @@ class EmptyState(QWidget):
         self.help.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.help.setWordWrap(True)
         lay.addWidget(self.help)
+        self.progress = ProgressStrip(self)
+        self.progress.setFixedWidth(220)
+        self.progress.hide()
+        lay.addWidget(self.progress, 0, Qt.AlignmentFlag.AlignHCenter)
         lay.addSpacing(4)
         self.keys = KeycapRow("<ctrl>+<alt>+l", self)
         lay.addWidget(self.keys)
@@ -145,7 +151,26 @@ class EmptyState(QWidget):
         lay.addWidget(self.button, 0, Qt.AlignmentFlag.AlignHCenter)
         lay.addStretch(2)
         self._state = ""
+        self._refresh_rec_icon()
+        subscribe_weak(self._on_theme)
         self.set_state("ready")
+
+    def _on_theme(self, _t: Any) -> None:
+        self._refresh_rec_icon()
+
+    def _refresh_rec_icon(self) -> None:
+        """The record dot in the primary button (same colour as its label, so it always contrasts)."""
+        pm = QPixmap(24, 24)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor(current_theme().rgba("on_accent")))
+        p.drawEllipse(QPointF(12, 12), 6, 6)
+        p.end()
+        self._rec_icon = QIcon(pm)
+        if self._state in ("ready", "ready_unloaded"):
+            self.button.setIcon(self._rec_icon)
 
     @guarded
     def set_shortcut(self, combo: str) -> None:
@@ -160,14 +185,28 @@ class EmptyState(QWidget):
         if key == "loading":
             pct = f" ({int(max(0.0, min(1.0, progress)) * 100)}%)" if progress is not None else ""
             title = f"Carregando o modelo…{pct}"
-        if key == "error" and message:
-            help_text = message
+        if key == "error":
+            help_text = message or "Verifique o microfone e tente de novo."     # shown once, here
         self._state = key
         self.title.setText(title)
         self.help.setText(help_text)
+        self.help.setVisible(bool(help_text))
         self.button.setText(button)
         self.button.setVisible(bool(button))
-        self.keys.setVisible(key in ("ready", "listening", "speaking", "error"))
+        listening = key in ("listening", "speaking")
+        ready = key == "ready"
+        # CTA: primary + rec dot to start; neutral "Pausar" while listening; plain retry on error.
+        self.button.setProperty("variant", "neutral" if listening else "primary")
+        self.button.setIcon(self._rec_icon if ready else QIcon())
+        st = self.button.style()
+        st.unpolish(self.button)
+        st.polish(self.button)
+        self.keys.setVisible(ready)                       # no keycaps while listening / error / loading
+        loading = key == "loading"
+        self.progress.setVisible(loading)
+        self.progress.set_value(progress if loading else 0.0)
+        self.mascot.apply_app_state(key)
+        self.mascot.set_standby(ready and not model_ready)
 
 
 class CompactHint(QWidget):
@@ -181,7 +220,11 @@ class CompactHint(QWidget):
         lay.setSpacing(8)
         self.keys = KeycapRow("<ctrl>+<alt>+l", self, compact=True)
         self.label = _role(QLabel("para ouvir"), "muted")
+        self.progress = ProgressStrip(self)
+        self.progress.setFixedWidth(72)
+        self.progress.hide()
         lay.addWidget(self.keys)
+        lay.addWidget(self.progress)
         lay.addWidget(self.label)
         lay.addStretch(1)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -192,9 +235,11 @@ class CompactHint(QWidget):
 
     @guarded
     def set_state(self, key: str, *, model_ready: bool = True, progress: float | None = None) -> None:
+        self.progress.setVisible(key == "loading")
         if key == "loading":
+            self.progress.set_value(progress)
             pct = f" {int(max(0.0, min(1.0, progress)) * 100)}%" if progress is not None else ""
-            self.label.setText(f"carregando{pct}…")
+            self.label.setText(f"carregando{pct}")
             self.keys.setVisible(False)
         elif key == "error":
             self.label.setText("erro")
