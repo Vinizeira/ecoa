@@ -11,7 +11,7 @@ Pipeline position::
 * :class:`VoiceActivityDetector` classifies a single frame as speech / non-speech using
   WebRTC's VAD when available, or an adaptive energy detector otherwise.
 * :class:`Segmenter` is a small state machine (SILENCE -> SPEECH -> SILENCE) that turns
-  the frame stream into :class:`~whisperflow.events.AudioSegment` objects: periodic
+  the frame stream into :class:`~ecoa.events.AudioSegment` objects: periodic
   *partials* (whole utterance so far) and exactly one *final* per utterance.
 
 Third-party dependencies (``sounddevice``, ``webrtcvad``) are optional at import time so
@@ -28,8 +28,8 @@ from typing import Any, Callable
 
 import numpy as np
 
-from whisperflow.config import AudioConfig
-from whisperflow.events import AudioSegment
+from ecoa.config import AudioConfig
+from ecoa.events import AudioSegment
 
 log = logging.getLogger(__name__)
 

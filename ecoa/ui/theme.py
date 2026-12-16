@@ -6,7 +6,7 @@ written with ``{{token}}`` placeholders and :func:`render_qss` substitutes them
 from the active :class:`Theme`. Everything here is pure Python (no Qt import at
 module level) so the token check can run on machines without PyQt6::
 
-    py -m whisperflow.ui.theme        # renders all themes, fails on unreplaced tokens
+    py -m ecoa.ui.theme        # renders all themes, fails on unreplaced tokens
 
 Painted widgets (waveform, status dot, glass panels) do not go through QSS; they
 read colours from :func:`current_theme` and subscribe to changes with

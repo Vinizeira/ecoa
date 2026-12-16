@@ -1,4 +1,4 @@
-# WhisperFlow — Documentação técnica (pt-BR)
+# Ecoa — Documentação técnica (pt-BR)
 
 Ditado por voz **local e em tempo real** para o desktop (estilo Wispr Flow): você fala, o texto aparece num overlay translúcido ou é digitado direto no app em foco. Tudo roda na sua máquina com [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2, INT8), sem enviar áudio para a nuvem.
 
@@ -73,19 +73,19 @@ Princípios:
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `run.py` | Launcher fino: chama `whisperflow.main.main()`. |
+| `run.py` | Launcher fino: chama `ecoa.main.main()`. |
 | `requirements.txt` | Dependências Python. |
 | `INTERFACES.md` | Contrato entre módulos (fonte da verdade da arquitetura). |
-| `whisperflow/config.py` | Dataclasses `AudioConfig`, `ModelConfig`, `UIConfig`, `HotkeyConfig`, `AppConfig`; leitura de `config.json` e overrides `WF_*`. |
-| `whisperflow/events.py` | Tipos compartilhados: `AudioSegment`, `TranscriptEvent`, `StatusEvent`, `AppState`. |
-| `whisperflow/audio.py` | `AudioStreamer` (captura + watchdog), `VoiceActivityDetector` (webrtcvad / energia), `Segmenter` (máquina de estados). |
-| `whisperflow/transcriber.py` | `Transcriber`: carga do modelo, escolha de device, fallback CUDA→CPU, warmup, parciais/finais, guardas contra alucinação. |
-| `whisperflow/postprocess.py` | `TextCleaner`: fillers, repetições, dedup de overlap, pontuação e capitalização (só `re`). |
-| `whisperflow/gui.py` | `OverlayGUI`: overlay, pílula de estado, medidor de nível, toasts, tray e menu de contexto. |
-| `whisperflow/typer.py` | `TextTyper`: injeção de texto por colar (clipboard) ou por teclas, em thread própria. |
-| `whisperflow/hotkeys.py` | `HotkeyManager`: atalhos globais e push-to-talk (press/release) via pynput. |
-| `whisperflow/storage.py` | `HistoryStore`: histórico em SQLite (WAL, FTS5 quando disponível), busca e exportação JSON. |
-| `whisperflow/main.py` | `Orchestrator`, `QtBridge`, CLI (`_parse_args`) e ponto de entrada. |
+| `ecoa/config.py` | Dataclasses `AudioConfig`, `ModelConfig`, `UIConfig`, `HotkeyConfig`, `AppConfig`; leitura de `config.json` e overrides `ECOA_*`. |
+| `ecoa/events.py` | Tipos compartilhados: `AudioSegment`, `TranscriptEvent`, `StatusEvent`, `AppState`. |
+| `ecoa/audio.py` | `AudioStreamer` (captura + watchdog), `VoiceActivityDetector` (webrtcvad / energia), `Segmenter` (máquina de estados). |
+| `ecoa/transcriber.py` | `Transcriber`: carga do modelo, escolha de device, fallback CUDA→CPU, warmup, parciais/finais, guardas contra alucinação. |
+| `ecoa/postprocess.py` | `TextCleaner`: fillers, repetições, dedup de overlap, pontuação e capitalização (só `re`). |
+| `ecoa/gui.py` | `OverlayGUI`: overlay, pílula de estado, medidor de nível, toasts, tray e menu de contexto. |
+| `ecoa/typer.py` | `TextTyper`: injeção de texto por colar (clipboard) ou por teclas, em thread própria. |
+| `ecoa/hotkeys.py` | `HotkeyManager`: atalhos globais e push-to-talk (press/release) via pynput. |
+| `ecoa/storage.py` | `HistoryStore`: histórico em SQLite (WAL, FTS5 quando disponível), busca e exportação JSON. |
+| `ecoa/main.py` | `Orchestrator`, `QtBridge`, CLI (`_parse_args`) e ponto de entrada. |
 
 ---
 
@@ -160,7 +160,7 @@ python run.py [opções]
 | `--mic` | índice ou parte do nome | Microfone de entrada (número vira índice, texto vira nome). |
 | `--mode` | `overlay`, `typing` | Modo inicial. |
 | `--list-devices` | — | Lista os microfones e sai. |
-| `--save-config` | — | Grava a configuração efetiva em `~/.whisperflow/config.json` e sai. |
+| `--save-config` | — | Grava a configuração efetiva em `~/.ecoa/config.json` e sai. |
 | `-v`, `--verbose` | — | Logs em nível DEBUG. |
 
 Exemplo: `python run.py --model small --language pt --mode typing`.
@@ -187,28 +187,28 @@ O **push-to-talk sempre digita** no app em foco: ao apertar, o modo vira `typing
 
 ### Bandeja e menu de contexto
 
-O ícone da bandeja (e o clique direito no overlay) oferecem: **Start/Stop listening**, **Switch to typing/overlay mode**, **Hide/Show overlay**, **Compact view**, **Copy last**, **Clear** e **Quit WhisperFlow**. Fechar o overlay não encerra o app (ele continua na bandeja). O overlay é arrastável e lembra a posição (QSettings).
+O ícone da bandeja (e o clique direito no overlay) oferecem: **Start/Stop listening**, **Switch to typing/overlay mode**, **Hide/Show overlay**, **Compact view**, **Copy last**, **Clear** e **Quit Ecoa**. Fechar o overlay não encerra o app (ele continua na bandeja). O overlay é arrastável e lembra a posição (QSettings).
 
 ### Configuração, logs e histórico
 
 | Item | Local |
 |---|---|
-| Configuração | `~/.whisperflow/config.json` (criado por `--save-config`; seções `audio`, `model`, `ui`, `hotkeys`) |
-| Log (rotativo, 2 MB × 3) | `~/.whisperflow/whisperflow.log` |
-| Histórico (SQLite) | `~/.whisperflow/history.sqlite3` |
-| Pasta base | `~/.whisperflow` (troque com a variável `WF_HOME`) |
+| Configuração | `~/.ecoa/config.json` (criado por `--save-config`; seções `audio`, `model`, `ui`, `hotkeys`) |
+| Log (rotativo, 2 MB × 3) | `~/.ecoa/ecoa.log` |
+| Histórico (SQLite) | `~/.ecoa/history.sqlite3` |
+| Pasta base | `~/.ecoa` (troque com a variável `ECOA_HOME`) |
 
-**Overrides por variável de ambiente**: qualquer campo de qualquer seção pode ser sobrescrito com `WF_<NOME_DO_CAMPO>` (maiúsculas), por exemplo:
+**Overrides por variável de ambiente**: qualquer campo de qualquer seção pode ser sobrescrito com `ECOA_<NOME_DO_CAMPO>` (maiúsculas), por exemplo:
 
 ```bash
-WF_MODEL_SIZE=base WF_LANGUAGE=pt WF_DEVICE=cuda python run.py
+ECOA_MODEL_SIZE=base ECOA_LANGUAGE=pt ECOA_DEVICE=cuda python run.py
 ```
 
 ```powershell
-$env:WF_MODEL_SIZE = "base"; $env:WF_SILENCE_TO_END_MS = "500"; python run.py
+$env:ECOA_MODEL_SIZE = "base"; $env:ECOA_SILENCE_TO_END_MS = "500"; python run.py
 ```
 
-Ordem de precedência: valores padrão → `config.json` → variáveis `WF_*` → flags da CLI. Use `none` ou vazio para voltar um campo opcional a `None`.
+Ordem de precedência: valores padrão → `config.json` → variáveis `ECOA_*` → flags da CLI. Use `none` ou vazio para voltar um campo opcional a `None`.
 
 Campos úteis: `model.initial_prompt` (vocabulário/estilo), `audio.silence_to_end_ms`, `audio.vad_aggressiveness` (0–3), `model.cpu_threads`, `model.use_internal_vad`.
 
@@ -346,7 +346,7 @@ time-to-text = espera de endpoint + fila + inferência + pós-processamento + in
 | **Pular parciais velhos** | Não gasta inferência em prévias obsoletas | evita acúmulo de fila (centenas de ms por parcial) |
 | **Warmup** | Elimina o custo da 1ª chamada | −1 a 2 s só na primeira fala |
 | **Injeção por colar** | Um `Ctrl+V` em vez de N teclas | ~20–80 ms vs. possivelmente centenas de ms para frases longas |
-| **`silence_to_end_ms` menor** (`WF_SILENCE_TO_END_MS=500`) | Fecha o final antes, ao custo de cortar pausas naturais | −200 ms, mais risco de dividir frases |
+| **`silence_to_end_ms` menor** (`ECOA_SILENCE_TO_END_MS=500`) | Fecha o final antes, ao custo de cortar pausas naturais | −200 ms, mais risco de dividir frases |
 | **GPU (`--device cuda`)** | Inferência muito mais rápida | RTF tipicamente < 0,1 com `small`/`medium` em GPU recente |
 
 Exemplo de leitura: uma frase de 4 s em CPU com `small` int8 ≈ 700 ms (endpoint) + ~1,2 s (inferência, beam 5) + ~50 ms (injeção) ≈ **~2 s** após terminar de falar; no push-to-talk, ≈ **~1,3 s**. Os parciais mostram texto *durante* a fala, então a sensação é bem melhor do que o número sugere.
