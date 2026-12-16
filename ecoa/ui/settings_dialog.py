@@ -211,6 +211,7 @@ class SettingsDialog(QDialog):
     previewChanged = pyqtSignal(object)
     saved = pyqtSignal(object)
     checkUpdatesRequested = pyqtSignal()
+    hotkeyRecording = pyqtSignal(bool)        # a shortcut field started / stopped recording
 
     WIDTH = 720
     HEIGHT = 560
@@ -482,6 +483,7 @@ class SettingsDialog(QDialog):
         for key, label, default in HOTKEY_FIELDS:
             field = HotkeyField(str(values.get(key) or default), default, self.panel)
             field.changed.connect(lambda *_a, k=key: self._on_hotkey_recorded(k))
+            field.recordingChanged.connect(self.hotkeyRecording)
             note = _role(QLabel(""), "caption")
             note.setWordWrap(True)
             note.hide()
