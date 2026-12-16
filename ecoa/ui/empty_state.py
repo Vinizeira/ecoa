@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ecoa.hotkeys import combo_labels
+from ecoa.infrastructure.hotkeys import combo_labels
 
 from .mascot import MascotView
 from .theme import current_theme
