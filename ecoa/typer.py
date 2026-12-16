@@ -246,6 +246,17 @@ def _win_set(text: str) -> bool:
 
 
 # ======================================================================== typer
+def _foreground_window() -> int | None:
+    """Handle of the window that has the keyboard focus (Windows only, else None)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        return int(ctypes.windll.user32.GetForegroundWindow()) or None  # type: ignore[attr-defined]
+    except Exception:
+        return None
+
+
 class TextTyper:
     """Types or pastes text into the focused window from its own worker thread."""
 
@@ -266,6 +277,8 @@ class TextTyper:
         self._live_utterance: int | None = None
         self._live_text = ""
         self._live_prefix = ""
+        self._live_hwnd: int | None = None       # window that had focus when the live text began
+        self._abandoned: int | None = None       # utterance whose live typing was stopped
         self._thread = threading.Thread(target=self._run, name="TextTyper", daemon=True)
         self._thread.start()
 
@@ -345,33 +358,61 @@ class TextTyper:
         self._last_text = out
         self._last_time = time.monotonic()
 
+    def _focus_moved(self) -> bool:
+        """True if another window took the focus since the live text started (Windows)."""
+        now = _foreground_window()
+        return self._live_hwnd is not None and now is not None and now != self._live_hwnd
+
+    def _reset_live(self) -> None:
+        self._live_utterance = None
+        self._live_text = ""
+        self._live_prefix = ""
+        self._live_hwnd = None
+
     def _update_partial(self, utterance_id: int, text: str) -> None:
+        if self._abandoned == utterance_id:
+            return                                    # focus moved: only the final will be typed
         if not self._ensure_backend():
             return
         if self._live_utterance != utterance_id:
             self._live_utterance = utterance_id
+            self._live_hwnd = _foreground_window()
             spaced = smart_spacing(text, self._last_text, time.monotonic() - self._last_time)
             self._live_prefix = spaced[:-len(text)] if text and spaced.endswith(text) else ""
             self._live_text = ""
+        elif self._focus_moved():
+            # Backspacing/typing now would corrupt a *different* window: stop live typing for
+            # this utterance and fall back to typing the final text only.
+            log.info("focus moved during live typing; falling back to the final text only")
+            self._abandoned = utterance_id
+            self._reset_live()
+            return
         desired = self._live_prefix + text
         if not self._replace_live_text(desired):
-            self._live_utterance = None
-            self._live_text = ""
-            self._live_prefix = ""
+            self._reset_live()
             return
         self._live_text = desired
 
     def _finalize_partial(self, utterance_id: int, text: str) -> None:
-        if self._live_utterance != utterance_id:
-            self._inject(text)
+        if self._abandoned == utterance_id:
+            self._abandoned = None
+            self._inject(text) if text.strip() else None
             return
-        desired = self._live_prefix + text
+        if self._live_utterance != utterance_id:
+            if text.strip():
+                self._inject(text)
+            return
+        if self._focus_moved():                       # moved right before the final landed
+            self._reset_live()
+            if text.strip():
+                self._inject(text)
+            return
+        desired = self._live_prefix + text if text.strip() else ""
         if self._replace_live_text(desired):
-            self._last_text = desired
-            self._last_time = time.monotonic()
-        self._live_utterance = None
-        self._live_text = ""
-        self._live_prefix = ""
+            if desired:
+                self._last_text = desired
+                self._last_time = time.monotonic()
+        self._reset_live()
 
     def _replace_live_text(self, desired: str) -> bool:
         """Replace only the changed suffix, keeping partial updates responsive."""

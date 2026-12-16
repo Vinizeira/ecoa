@@ -169,6 +169,10 @@ class Transcriber:
     def __init__(self, cfg: ModelConfig, on_status: Callable[[StatusEvent], None] | None = None) -> None:
         self.cfg = cfg
         self._on_status = on_status
+        #: fraction 0..1 of the weights download (set by the orchestrator before load())
+        self.progress_cb: Callable[[float], None] | None = None
+        #: True while the weights are being downloaded (first use of a model)
+        self.downloading = False
         self._lock = threading.Lock()
         self._model: Any = None
         self._device: str | None = None
@@ -199,6 +203,25 @@ class Transcriber:
     def detail(self) -> str:
         """Human-readable model summary, e.g. ``"small · int8 · cpu"``."""
         return f"{self.cfg.model_size} · {self._compute_type or '?'} · {self._device or '?'}"
+
+    @property
+    def label(self) -> str:
+        """Short chip text, e.g. ``"small · cuda"``."""
+        return f"{self.cfg.model_size} · {self._device or '?'}"
+
+    def set_language(self, language: str | None) -> None:
+        """Change the language without reloading the model (``None`` = auto-detect)."""
+        self.cfg.language = language or None
+        self._language = self.cfg.language
+        self._language_locked = self._language is not None
+
+    def unload(self) -> None:
+        """Free the model (waits for an inference in flight). Safe to call twice."""
+        with self._lock:
+            model, self._model = self._model, None
+        del model
+        import gc
+        gc.collect()
 
     def reset_language(self) -> None:
         """Forget an auto-detected language (configured languages stay locked)."""
@@ -257,12 +280,59 @@ class Transcriber:
 
     def _create_model(self, device: str, compute_type: str) -> Any:
         assert WhisperModel is not None
+        # Cached models load straight from disk: asking the Hugging Face hub first costs
+        # network round-trips on *every* load and model switch. Uncached ones are downloaded
+        # with a progress callback so the UI can show a real percentage.
+        source: str = self.cfg.model_size
+        try:
+            from faster_whisper.utils import download_model
+            source = download_model(self.cfg.model_size, local_files_only=True)
+        except Exception:
+            logger.info("model %s not cached; downloading", self.cfg.model_size)
+            source = self._download_with_progress() or self.cfg.model_size
         return WhisperModel(
-            self.cfg.model_size,
+            source,
             device=device,
             compute_type=compute_type,
             cpu_threads=max(0, int(self.cfg.cpu_threads or 0)),
         )
+
+    def _download_with_progress(self) -> str | None:
+        """Download the model snapshot reporting 0..1 through ``self.progress_cb``.
+
+        Returns the local path, or None to let faster-whisper download it the old way.
+        """
+        try:
+            from faster_whisper.utils import _MODELS  # type: ignore[attr-defined]
+            from huggingface_hub import snapshot_download
+            from huggingface_hub.utils import tqdm as hf_tqdm
+        except Exception:
+            return None
+        repo = _MODELS.get(self.cfg.model_size)
+        if not repo:
+            return None
+        cb = self.progress_cb
+
+        class _Bar(hf_tqdm):  # type: ignore[misc,valid-type]
+            def update(self, n: float | None = 1) -> Any:
+                out = super().update(n)
+                try:
+                    if cb is not None and self.total and self.total > 5_000_000:   # the weights file
+                        cb(min(1.0, float(self.n) / float(self.total)))
+                except Exception:
+                    pass
+                return out
+
+        self.downloading = True
+        try:
+            return snapshot_download(repo, allow_patterns=["config.json", "preprocessor_config.json",
+                                                           "model.bin", "tokenizer.json", "vocabulary.*"],
+                                     tqdm_class=_Bar)
+        except Exception:
+            logger.warning("progress download failed; retrying the default way", exc_info=True)
+            return None
+        finally:
+            self.downloading = False
 
     def load(self) -> None:
         """Load the model (blocking; first run may download it).
