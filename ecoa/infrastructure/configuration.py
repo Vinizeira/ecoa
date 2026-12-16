@@ -6,7 +6,7 @@ import os
 from dataclasses import asdict, fields
 from pathlib import Path
 
-from ecoa.application.settings import AppConfig, HotkeyConfig
+from ecoa.application.settings import AppConfig, AudioConfig, HotkeyConfig
 from ecoa.infrastructure.paths import APP_DIR
 
 _SECTIONS = ("audio", "model", "ui", "hotkeys", "text")
@@ -43,6 +43,11 @@ class ConfigStore:
     def _migrate(cfg: AppConfig) -> None:
         if cfg.hotkeys.toggle_visibility == "<ctrl>+<alt>+h":
             cfg.hotkeys.toggle_visibility = HotkeyConfig().toggle_visibility
+        # Saving any setting wrote the 0.1.6 audio defaults too; move them to the faster ones.
+        if cfg.audio.silence_to_end_ms == 700:
+            cfg.audio.silence_to_end_ms = AudioConfig().silence_to_end_ms
+        if cfg.audio.partial_interval_s == 1.0:
+            cfg.audio.partial_interval_s = AudioConfig().partial_interval_s
 
     @staticmethod
     def _apply_env(cfg: AppConfig) -> None:

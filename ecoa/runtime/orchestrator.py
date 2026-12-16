@@ -581,6 +581,7 @@ class Orchestrator:
 
     # ================================================================ pipeline
     _busy = False
+    _next_partial_at = 0.0       # monotonic time before which new partials are skipped
 
     def _next_segment(self) -> AudioSegment | None:
         """Pop the next segment, skipping stale partials.
@@ -610,9 +611,11 @@ class Orchestrator:
             seg = self._next_segment()
             if seg is None:
                 continue
-            if not seg.is_final and not self._partials_enabled:
+            if not seg.is_final and (not self._partials_enabled
+                                     or time.monotonic() < self._next_partial_at):
                 continue
             self._busy = True
+            t0 = time.monotonic()
             try:
                 self._process(seg)
             except Exception as exc:  # never let one bad segment kill the pipeline
@@ -620,6 +623,11 @@ class Orchestrator:
                 self.bridge.toast.emit(f"Erro na transcrição: {exc}", "error")
             finally:
                 self._busy = False
+                if not seg.is_final:
+                    # Adaptive cadence: rest as long as the preview took, so previews use at
+                    # most half the GPU/CPU and a final rarely waits behind one.
+                    done = time.monotonic()
+                    self._next_partial_at = done + (done - t0)
 
     def _process(self, seg: AudioSegment) -> None:
         if seg.is_final:
