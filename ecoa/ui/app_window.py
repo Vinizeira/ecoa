@@ -215,12 +215,16 @@ class PremiumUI(QObject):
         hk, mc = self.hotkeys, self.model_cfg
         lang = getattr(mc, "language", None) if mc is not None else s.value("settings/language", "auto")
         backdrop = s.value("ui/native_backdrop", getattr(self.cfg, "native_backdrop", False), type=bool)
+        island_position = str(s.value("island/position", "top") or "top")
+        if island_position not in ("top", "bottom", "left", "right"):
+            island_position = "top"
         return {
             "model_size": str(getattr(mc, "model_size", None) or s.value("settings/model_size", "small") or "small"),
             "language": None if lang in (None, "", "auto") else str(lang),
             "opacity": max(0.4, min(1.0, opacity)),
             "theme": theme if theme in THEMES else "dark",
             "accent": str(s.value("settings/accent", DEFAULT_ACCENT) or DEFAULT_ACCENT),
+            "island_position": island_position,
             "idle_unload_min": int(getattr(mc, "idle_unload_min", 10) if mc is not None else 10),
             "native_backdrop": bool(backdrop),
             "push_to_talk": getattr(hk, "push_to_talk", "<ctrl>+<alt>+<space>"),
@@ -252,6 +256,7 @@ class PremiumUI(QObject):
         s.setValue("settings/opacity", float(p["opacity"]))
         s.setValue("settings/theme", p["theme"])
         s.setValue("settings/accent", p["accent"])
+        s.setValue("island/position", p["island_position"])
         s.setValue("ui/native_backdrop", bool(p["native_backdrop"]))
         s.setValue(KEY_AUTO, bool(p.get("auto_update_check", True)))
         s.sync()
@@ -486,6 +491,14 @@ class PremiumUI(QObject):
         return self._visible
 
     @guarded
+    def toggle_visibility(self) -> None:
+        """Peek a timed-out Focus pill; otherwise toggle Ecoa's overall visibility."""
+        if self._visible and self._view == "focus" and not self.pill.isVisible():
+            self._peek_island()
+        else:
+            self.setVisible(not self._visible)
+
+    @guarded
     def raise_(self) -> None:
         if self._visible:
             self._window(self._view).raise_()
@@ -608,14 +621,22 @@ class PremiumUI(QObject):
         """Focus view: the pill is up while dictating (or lingering) and hidden otherwise."""
         if not self._visible or self._view != "focus":
             return
-        if self._state in _ISLAND_ACTIVE or self._island_linger.isActive():
+        holding_mouse = self._mouse_held_over_pill()
+        keep_for_state = self._state in _ISLAND_ACTIVE or self._island_linger.isActive()
+        if keep_for_state or holding_mouse:
             if not self.pill.isVisible():
-                self.pill.place()                # follows the screen under the mouse
+                self.pill.place()
             self._fade_in(self.pill)
+            if holding_mouse and not keep_for_state and not self._island_linger.isActive():
+                self._island_linger.start(100)
         elif self.pill.isVisible():
             self._fade_out(self.pill)
             self.pill.sentence.clear_all()       # next dictation starts on the keycap hint
             self.pill.set_has_text(False)
+
+    def _mouse_held_over_pill(self) -> bool:
+        return (self.pill.underMouse()
+                and QApplication.mouseButtons() != Qt.MouseButton.NoButton)
 
     def _fade_in(self, win: Any) -> None:
         if not win.isVisible():
@@ -757,10 +778,7 @@ class PremiumUI(QObject):
 
     @guarded
     def _tray_single_click(self) -> None:
-        if self._visible and self._view == "focus" and not self.pill.isVisible():
-            self._peek_island()                  # island hidden between dictations: show, not hide
-        else:
-            self.setVisible(not self._visible)
+        self.toggle_visibility()
 
     @guarded
     def _on_tray_message_clicked(self) -> None:
@@ -883,6 +901,8 @@ class PremiumUI(QObject):
         merged = dict(self._prefs)
         merged.update({k: v for k, v in dict(values).items() if v is not None})
         apply_theme(self._theme_from(merged))
+        if "island_position" in values:
+            self.pill.set_position(str(values["island_position"]), save=False)
 
     @guarded
     def _on_settings_saved(self, values: Any) -> None:
@@ -890,6 +910,7 @@ class PremiumUI(QObject):
         backdrop_changed = bool(vals.get("native_backdrop")) != bool(self._prefs.get("native_backdrop"))
         self._prefs.update(vals)
         self._save_prefs()
+        self.pill.set_position(str(self._prefs["island_position"]))
         apply_theme(self._theme_from(self._prefs))
         self._sync_hotkey_hints()
         self.dock.set_native_backdrop(bool(self._prefs["native_backdrop"]))
