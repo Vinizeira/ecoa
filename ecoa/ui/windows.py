@@ -503,6 +503,9 @@ class DockedWindow(QWidget):
         from .updates import UpdateNotice
         self.update_notice = UpdateNotice(self.panel)
         self._root.addWidget(self.update_notice)
+        from .gpu_hint import GpuHintNotice
+        self.gpu_hint = GpuHintNotice(self.panel)
+        self._root.addWidget(self.gpu_hint)
 
         self.wave = WaveformVisualizer(40, self.panel)
         self.wave.setFixedHeight(44)

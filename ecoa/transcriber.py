@@ -91,6 +91,39 @@ def _register_cuda_dlls() -> None:
 
 _register_cuda_dlls()
 
+
+def _cuda_dirs_present() -> bool:
+    """True when a CUDA runtime source exists: the on-demand download or the dev-venv wheels."""
+    if gpu_setup.cuda_installed():
+        return True
+    try:
+        import nvidia  # type: ignore[import-not-found]
+    except ImportError:
+        return False
+    return any(any(Path(root).glob("cublas/bin/cublas64_*.dll"))
+               for root in getattr(nvidia, "__path__", []))
+
+
+def cuda_runtime_loadable() -> bool:
+    """Cheap, quiet probe: can the CUDA runtime CTranslate2 needs actually be loaded?
+
+    ``device="auto"`` uses this so a PC with an NVIDIA GPU but without the optional CUDA DLLs
+    goes straight to CPU instead of trying CUDA and failing at warm-up. Needs a runtime source
+    (see :func:`_cuda_dirs_present`) AND ``cublas64_12.dll`` loading for real (the DLL folders
+    were registered at import / by :func:`_register_cuda_dlls`). Never raises.
+    """
+    if sys.platform != "win32":
+        return True       # Linux/macOS: leave detection to CTranslate2 itself
+    try:
+        if not _cuda_dirs_present():
+            return False
+        import ctypes
+        ctypes.WinDLL("cublas64_12.dll")
+        return True
+    except Exception:  # OSError (missing/broken DLL), AttributeError off Windows, ...
+        return False
+
+
 try:  # heavy optional dependency: keep the module importable without it
     from faster_whisper import WhisperModel  # type: ignore[import-not-found]
 except Exception as _exc:  # ImportError, or a broken native install (OSError)
@@ -202,6 +235,7 @@ class Transcriber:
         self._lock = threading.Lock()
         self._model: Any = None
         self._device: str | None = None
+        self.cuda_fallback = False        # True once a real CUDA failure forced CPU int8
         self._compute_type: str | None = None
         # Language handling: a configured language is locked from the start.
         self._language: str | None = cfg.language or None
@@ -292,7 +326,11 @@ class Transcriber:
             if ctranslate2 is not None:
                 try:
                     if ctranslate2.get_cuda_device_count() > 0:
-                        device = "cuda"
+                        if cuda_runtime_loadable():
+                            device = "cuda"
+                        else:
+                            logger.info("NVIDIA GPU found but the CUDA runtime is not "
+                                        "installed; using CPU int8")
                 except Exception:  # broken CUDA runtime -> CPU
                     logger.info("CUDA probe failed; using CPU", exc_info=True)
         if device not in ("cpu", "cuda"):
@@ -445,6 +483,7 @@ class Transcriber:
         """Replace a failing CUDA model with a CPU int8 one. Caller holds the lock."""
         logger.warning("CUDA unavailable (%s); falling back to CPU int8. On Windows this "
                        "usually means cuDNN/cuBLAS DLLs are missing from PATH.", exc)
+        self.cuda_fallback = True
         self._emit(AppState.LOADING, "CUDA failed — falling back to CPU",
                    f"{self.cfg.model_size} · int8 · cpu ({type(exc).__name__}: {exc})")
         self._model = None

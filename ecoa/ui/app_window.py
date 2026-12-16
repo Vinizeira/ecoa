@@ -70,6 +70,7 @@ from .windows import (
     SettingsDialog,
 )
 from .settings_dialog import GpuInstaller
+from . import gpu_hint
 from .updates import KEY_AUTO, UpdateController
 
 if TYPE_CHECKING:
@@ -291,6 +292,9 @@ class PremiumUI(QObject):
         u.progress.connect(n.show_progress)
         u.downloaded.connect(lambda _p: n.show_ready())
         u.failed.connect(self._on_update_failed)
+        g = d.gpu_hint
+        g.enableRequested.connect(lambda: self.open_settings("advanced"))
+        g.neverRequested.connect(lambda: gpu_hint.mark_never(self._settings))
 
     def _build_menu(self) -> None:
         """One QMenu shared by the tray and both windows' right-click."""
@@ -712,6 +716,18 @@ class PremiumUI(QObject):
         if self._update_balloon:                 # only the "nova versão" balloon opens the card
             self._update_balloon = False
             self._show_update_card()
+
+    # ------------------------------------------------------------------ gpu hint
+    @guarded
+    def show_gpu_hint(self, kind: str) -> None:
+        """Friendly NVIDIA-acceleration card (``"auto"``: once-ish, dismissible; ``"cuda"``: actionable)."""
+        kind = str(kind)
+        if not gpu_hint.should_show(self._settings, kind):
+            return
+        gpu_hint.mark_shown(self._settings, kind)
+        self.dock.gpu_hint.show_hint(kind)
+        if self._visible and self._view == "focus":
+            self.pill.toast("Sua placa NVIDIA pode acelerar o Ecoa — veja a visão completa", "info", 5000)
 
     # ------------------------------------------------------------------ updates
     def start_update_check_soon(self, delay_ms: int = 8000) -> bool:
