@@ -1,0 +1,151 @@
+"""Real-time latency benchmark: a WAV is fed to the real Segmenter + Orchestrator + model.
+
+No microphone, window, hotkey or keystroke is used. Frames are pushed into the
+orchestrator's frame queue at real-time pace, and every partial/final the bridge emits is
+timestamped. Speech regions come from the WAV itself (clean TTS silence), so:
+
+* time-to-first-partial = first partial shown - speech start of that region
+* partial cadence       = mean gap between consecutive partials of a region
+* end-of-speech->final  = final shown - speech end (continuous mode) or - key release (--ptt)
+
+Usage (isolated ECOA_HOME, e.g. a temp dir; models are looked up there / in the HF cache)::
+
+    python tests/bench_latency.py speech.wav --model large-v3-turbo --device cuda
+    python tests/bench_latency.py speech.wav --model small --device cpu --ptt
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import statistics
+import sys
+import tempfile
+import threading
+import time
+import wave
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("ECOA_HOME", tempfile.mkdtemp(prefix="ecoa-bench-"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np  # noqa: E402
+from PyQt6.QtCore import Qt  # noqa: E402
+
+from ecoa.application.settings import AppConfig  # noqa: E402
+from ecoa.infrastructure.audio import frame_samples  # noqa: E402
+from ecoa.runtime.orchestrator import Orchestrator  # noqa: E402
+
+PTT_RELEASE_S = 0.2       # a person lets go of the keys ~200 ms after the last word
+
+
+def _read_wav(path: str) -> np.ndarray:
+    with wave.open(path, "rb") as w:
+        assert w.getframerate() == 16000 and w.getnchannels() == 1 and w.getsampwidth() == 2, \
+            "need 16 kHz mono 16-bit PCM"
+        return np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768.0
+
+
+def _regions(audio: np.ndarray, fs: int, sr: int, gap_s: float = 1.0) -> list[tuple[float, float]]:
+    """(start_s, end_s) of speech, merging pauses shorter than gap_s (commas, breaths)."""
+    rms = [float(np.sqrt(np.mean(audio[i:i + fs] ** 2))) for i in range(0, len(audio) - fs + 1, fs)]
+    voiced = [i for i, r in enumerate(rms) if r > 0.01]
+    out: list[list[float]] = []
+    for i in voiced:
+        t = i * fs / sr
+        if out and t - out[-1][1] <= gap_s:
+            out[-1][1] = t + fs / sr
+        else:
+            out.append([t, t + fs / sr])
+    return [(a, b) for a, b in out if b - a > 0.3]
+
+
+def run(wav: str, model: str, device: str, ptt: bool) -> dict:
+    cfg = AppConfig()
+    cfg.model.model_size, cfg.model.device = model, device
+    cfg.model.idle_unload_min = 0
+    orch = Orchestrator(cfg, config_writer=lambda *_a, **_k: None, lazy=True)
+    events: list[tuple[float, bool, str]] = []
+    orch.bridge.transcript.connect(lambda ev: events.append((time.monotonic(), ev.is_final, ev.text)),
+                                   type=Qt.ConnectionType.DirectConnection)
+    orch.transcriber.load()
+    orch.transcriber.warmup()
+    orch._ready.set()
+    orch._listening = True
+    orch.segmenter.start()
+    orch._infer_thread.start()
+
+    sr = cfg.audio.sample_rate
+    fs = frame_samples(cfg.audio)
+    audio = _read_wav(wav)
+    regions = _regions(audio, fs, sr)
+    frames = orch.streamer.frames
+    t0 = time.monotonic()
+    releases: list[float] = []
+    ri = 0
+    for k, i in enumerate(range(0, len(audio) - fs + 1, fs)):
+        t = i / sr
+        if ptt:
+            # Push-to-talk: keys held from region start until PTT_RELEASE_S after it ends.
+            while ri < len(regions) and t > regions[ri][1] + PTT_RELEASE_S:
+                releases.append(t0 + regions[ri][1] + PTT_RELEASE_S)
+                threading.Timer(0.15, orch.segmenter.flush).start()    # as _on_ptt_release
+                ri += 1
+            held = ri < len(regions) and t >= regions[ri][0] - 0.1
+        else:
+            held = True
+        if held:
+            frames.put(audio[i:i + fs].copy())
+        delay = t0 + (k + 1) * fs / sr - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+    if ptt and ri < len(regions):
+        releases.append(time.monotonic())
+        threading.Timer(0.15, orch.segmenter.flush).start()
+    time.sleep(4.0)
+    orch._stop.set()
+    orch.segmenter.stop()
+
+    rows = []
+    for n, (a, b) in enumerate(regions):
+        start, end = t0 + a, t0 + b
+        nxt = t0 + regions[n + 1][0] if n + 1 < len(regions) else float("inf")
+        mine = [e for e in events if start <= e[0] < nxt]
+        partials = [e[0] for e in mine if not e[1] and e[0] <= end]
+        finals = [e[0] for e in mine if e[1] and e[2]]
+        ref = releases[n] if ptt and n < len(releases) else end
+        rows.append({
+            "speech_s": b - a,
+            "first_partial_ms": (partials[0] - start) * 1000 if partials else None,
+            "cadence_ms": statistics.mean(np.diff(partials)) * 1000 if len(partials) > 1 else None,
+            "partials": len(partials),
+            "eos_final_ms": (finals[-1] - ref) * 1000 if finals else None,
+            "text": " ".join(e[2] for e in mine if e[1]),
+        })
+    return {"model": orch.transcriber.detail, "rows": rows}
+
+
+def _fmt(v: float | None) -> str:
+    return f"{v:6.0f}" if v is not None else "     -"
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("wav")
+    p.add_argument("--model", default="small")
+    p.add_argument("--device", default="auto")
+    p.add_argument("--ptt", action="store_true", help="push-to-talk: flush on key release")
+    a = p.parse_args()
+    res = run(a.wav, a.model, a.device, a.ptt)
+    print(f"\n{res['model']}  mode={'ptt' if a.ptt else 'continuous'}")
+    print("speech_s  1st_partial_ms  cadence_ms  partials  eos->final_ms  text")
+    for r in res["rows"]:
+        print(f"{r['speech_s']:8.1f}  {_fmt(r['first_partial_ms'])}          {_fmt(r['cadence_ms'])}"
+              f"      {r['partials']:4d}      {_fmt(r['eos_final_ms'])}     {r['text'][:60]}")
+    for key in ("first_partial_ms", "cadence_ms", "eos_final_ms"):
+        vals = [r[key] for r in res["rows"] if r[key] is not None]
+        print(f"median {key}: {statistics.median(vals):.0f}" if vals else f"median {key}: -")
+
+
+if __name__ == "__main__":
+    main()
