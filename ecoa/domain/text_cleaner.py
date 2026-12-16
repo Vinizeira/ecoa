@@ -76,6 +76,51 @@ LANGUAGE_SOUNDS: dict[str, tuple[str, ...]] = {
     "en": ("uhm", "uh-huh"),
 }
 
+#: Portuguese voice phrases that map to emoji characters ("emoji <name>").
+#: Matched case-insensitively as standalone "emoji ..." phrases; unknown names
+#: stay literal. Longer names come first so "cora??o partido" wins.
+EMOJI_PHRASES: dict[str, str] = {
+    "cora\u00e7\u00e3o partido": "\U0001F494",
+    "coracao partido": "\U0001F494",
+    "polegar para cima": "\U0001F44D",
+    "polegar pra cima": "\U0001F44D",
+    "cora\u00e7\u00e3o": "\u2764\uFE0F",
+    "coracao": "\u2764\uFE0F",
+    "sorrindo": "\U0001F600",
+    "sorriso": "\U0001F600",
+    "gargalhada": "\U0001F602",
+    "chorando": "\U0001F622",
+    "triste": "\U0001F622",
+    "pensativo": "\U0001F914",
+    "pensando": "\U0001F914",
+    "joinha": "\U0001F44D",
+    "palmas": "\U0001F44F",
+    "foguete": "\U0001F680",
+    "fogo": "\U0001F525",
+    "olhos": "\U0001F440",
+    "festa": "\U0001F389",
+    "confete": "\U0001F389",
+    "rezando": "\U0001F64F",
+    "beijo": "\U0001F618",
+}
+_EMOJI_RE = re.compile(
+    r"(?<![\w'\u2019])emoji\s+(" + "|".join(re.escape(k) for k in EMOJI_PHRASES) + r")(?![\w'\u2019])",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _replace_emoji_phrases(text: str) -> str:
+    """Replace recognized 'emoji <name>' phrases with their characters."""
+    if "emoji" not in text.lower():
+        return text
+
+    def repl(m: re.Match[str]) -> str:
+        key = " ".join(_WORD_RE.findall(m.group(1))).lower()
+        return EMOJI_PHRASES.get(key, m.group(0))
+
+    return _EMOJI_RE.sub(repl, text)
+
+
 # Characters considered sentence terminators.
 _TERMINATORS = ".?!…"
 # Closing characters that may legitimately follow a terminator: `."` or `?)`.
@@ -150,6 +195,7 @@ class TextCleaner:
             return ""
         try:
             out = self._collapse_whitespace(text)
+            out = _replace_emoji_phrases(out)
             if self.remove_fillers:
                 out = self._remove_fillers(out)
             out = self._collapse_repeats(out)

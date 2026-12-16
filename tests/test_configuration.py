@@ -35,7 +35,7 @@ def test_environment_values_override_json_and_legacy_names_are_fallbacks(
     assert config.text.remove_fillers is False
 
 
-def test_old_audio_defaults_move_to_faster_ones_but_custom_values_stay(tmp_path) -> None:
+def test_old_audio_defaults_move_to_continuation_window_but_custom_values_stay(tmp_path) -> None:
     (tmp_path / "config.json").write_text(
         json.dumps({"audio": {"silence_to_end_ms": 700, "partial_interval_s": 2.0}}),
         encoding="utf-8",
@@ -43,5 +43,27 @@ def test_old_audio_defaults_move_to_faster_ones_but_custom_values_stay(tmp_path)
 
     config = ConfigStore(tmp_path).load()
 
-    assert config.audio.silence_to_end_ms == 500
+    assert config.audio.silence_to_end_ms == 3_000
     assert config.audio.partial_interval_s == 2.0
+
+
+def test_saved_500ms_endpoint_migrates_to_continuation_window(tmp_path) -> None:
+    (tmp_path / "config.json").write_text(
+        json.dumps({"audio": {"silence_to_end_ms": 500}}),
+        encoding="utf-8",
+    )
+
+    config = ConfigStore(tmp_path).load()
+
+    assert config.audio.silence_to_end_ms == 3_000
+
+
+def test_custom_silence_endpoint_is_preserved(tmp_path) -> None:
+    (tmp_path / "config.json").write_text(
+        json.dumps({"audio": {"silence_to_end_ms": 1_200}}),
+        encoding="utf-8",
+    )
+
+    config = ConfigStore(tmp_path).load()
+
+    assert config.audio.silence_to_end_ms == 1_200

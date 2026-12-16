@@ -219,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     b.toast.connect(lambda m, lvl: gui.toast(m, lvl), queued)
     if hasattr(gui, "show_gpu_hint"):
         b.gpu_hint.connect(gui.show_gpu_hint, queued)
-    b.toggle_visibility.connect(lambda: gui.setVisible(not gui.isVisible()), queued)
+    b.toggle_visibility.connect(gui.toggle_visibility, queued)
 
     gui.requestToggleListen.connect(orch.toggle_listen)
     gui.requestToggleMode.connect(orch.toggle_mode)
