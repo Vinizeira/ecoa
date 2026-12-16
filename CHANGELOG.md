@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.1.5)
+## 0.1.5 - 2026-12-16
 
 ### Changed
 - Installers are now published to the public [ecoa-releases](https://github.com/Vinizeira/ecoa-releases/releases/latest)
