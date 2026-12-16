@@ -34,7 +34,8 @@ from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import QApplication
 
-from . import gpu_setup
+from . import gpu_setup, vocabulary
+from .ai_cleanup import AICleaner
 from .audio import AudioStreamer, Segmenter, VoiceActivityDetector
 from .config import APP_DIR, AppConfig
 from .events import AppState, AudioSegment, StatusEvent, TranscriptEvent
@@ -81,7 +82,8 @@ class Orchestrator:
     """
 
     #: rough seconds a model needs to load, used only for the progress estimate on first use
-    _DEFAULT_LOAD_S = {"tiny": 2.0, "base": 3.0, "small": 5.0, "medium": 12.0, "large-v3": 25.0}
+    _DEFAULT_LOAD_S = {"tiny": 2.0, "base": 3.0, "small": 5.0, "medium": 12.0, "large-v3": 25.0,
+                       "large-v3-turbo": 12.0}
 
     def __init__(self, cfg: AppConfig, *, lazy: bool = False) -> None:
         self.cfg = cfg
@@ -98,8 +100,12 @@ class Orchestrator:
                                       on_error=self._on_audio_error)
         self.vad = VoiceActivityDetector(cfg.audio)
         self.segmenter = Segmenter(cfg.audio, self.streamer.frames, self.segment_q, self.vad)
+        self.vocab = vocabulary.parse_entries(cfg.text.vocabulary)
         self.transcriber = self._new_transcriber()
         self.cleaner = TextCleaner()
+        self.cleaner.remove_fillers = bool(cfg.text.remove_fillers)
+        self.ai = AICleaner(cfg.text.ai_model, cfg.text.ai_timeout_s)
+        self._ai_notice_at = 0.0
         self.typer = TextTyper(cfg.hotkeys.typing_method,
                                on_error=lambda m: self.bridge.toast.emit(m, "error"))
         self.store = HistoryStore(cfg.history_db)
@@ -122,6 +128,8 @@ class Orchestrator:
         self._partials_enabled = True            # disabled automatically under overload
         self._slow_streak = 0
         self._live_typing_utterances: set[int] = set()
+        self._last_speech = time.monotonic()     # for "Parar após silêncio"
+        self._project_hint: str | None = None
 
         self._infer_thread = threading.Thread(target=self._inference_loop,
                                               name="inference", daemon=True)
@@ -130,6 +138,7 @@ class Orchestrator:
     def start(self) -> None:
         self.segmenter.start()        # idles on an empty frame queue until the mic opens
         self._infer_thread.start()
+        threading.Thread(target=self._silence_watch, name="silence-watch", daemon=True).start()
         if self.lazy:
             log.info("lazy start: model stays unloaded until the window is shown or listening starts")
             self._emit_status(AppState.READY, "Em espera")
@@ -174,7 +183,20 @@ class Orchestrator:
         return AppState.LISTENING if self._listening else AppState.READY
 
     def _new_transcriber(self) -> Transcriber:
-        return Transcriber(copy.deepcopy(self.cfg.model), on_status=self._on_transcriber_status)
+        t = Transcriber(copy.deepcopy(self.cfg.model), on_status=self._on_transcriber_status)
+        t.hint_terms = vocabulary.prompt_terms(self.vocab)
+        return t
+
+    def _refresh_hints(self) -> None:
+        """Vocabulary phrases (+ the focused window's project name) as model hints."""
+        extra: list[str] = []
+        if self.cfg.text.window_title_hint:
+            hint = vocabulary.foreground_project_hint()
+            if hint:
+                self._project_hint = hint
+            if self._project_hint:
+                extra.append(self._project_hint)
+        self.transcriber.hint_terms = vocabulary.prompt_terms(self.vocab, extra)
 
     def _on_transcriber_status(self, ev: StatusEvent) -> None:
         """The orchestrator owns state reporting; only surface the CPU fallback."""
@@ -394,6 +416,8 @@ class Orchestrator:
             if not self.streamer.running:   # streamer reports failures via on_error
                 return False
             self._listening = True
+            self._last_speech = time.monotonic()
+            self._project_hint = None
             self._touch()
             self._emit_status(AppState.LISTENING, "Ouvindo")
             return True
@@ -479,12 +503,21 @@ class Orchestrator:
         idle_changed = idle != c.model.idle_unload_min
         backdrop = bool(prefs.get("native_backdrop", c.ui.native_backdrop))
         backdrop_changed = backdrop != c.ui.native_backdrop
+        device = "cpu" if not prefs.get("use_gpu", c.model.device != "cpu") else (
+            c.model.device if c.model.device in ("auto", "cuda") else "auto")
+        device_changed = device != c.model.device
+        mic = prefs.get("mic_device", c.audio.device) or None
+        mic_changed = mic != (c.audio.device or None)
+        extra_changed = self._apply_text_prefs(prefs)
 
         for k, v in new_hotkeys.items():
             setattr(c.hotkeys, k, v)
         c.model.model_size, c.model.language, c.model.idle_unload_min = model, lang, idle
         c.ui.native_backdrop = backdrop
-        if new_hotkeys or model_changed or lang_changed or idle_changed or backdrop_changed:
+        c.model.device = device
+        c.audio.device = mic
+        if (new_hotkeys or model_changed or lang_changed or idle_changed or backdrop_changed
+                or device_changed or mic_changed or extra_changed):
             try:
                 c.save()                      # persist so the next launch uses the choice
             except OSError:
@@ -500,9 +533,51 @@ class Orchestrator:
             self.transcriber.set_language(lang)
         if idle_changed:
             self._touch()
-        if model_changed and (self._ready.is_set() or self._loading):
+        if mic_changed and self._listening:          # reopen the stream on the new device
+            self.streamer.stop()
+            try:
+                self.streamer.start()
+            except Exception as exc:
+                self._on_audio_error(f"Não foi possível abrir o microfone: {exc}")
+        if (model_changed or device_changed) and (self._ready.is_set() or self._loading):
             self._start_load(replace=self._ready.is_set())
         # (unloaded + lazy: the new size simply loads next time it is needed)
+
+    def _apply_text_prefs(self, prefs: dict) -> bool:
+        """Words / cleanup / microphone-silence prefs (no model reload). True if any changed."""
+        t, a = self.cfg.text, self.cfg.audio
+        changed = False
+        for key, obj, attr, conv in (("remove_fillers", t, "remove_fillers", bool),
+                                     ("window_title_hint", t, "window_title_hint", bool),
+                                     ("ai_cleanup", t, "ai_cleanup", bool),
+                                     ("auto_stop_silence_s", a, "auto_stop_silence_s", int)):
+            if key in prefs and prefs[key] is not None and conv(prefs[key]) != getattr(obj, attr):
+                setattr(obj, attr, conv(prefs[key]))
+                changed = True
+        if "vocabulary" in prefs and prefs["vocabulary"] is not None:
+            vocab = [{"phrase": e.phrase, "heard_as": ", ".join(e.heard_as)}
+                     for e in vocabulary.parse_entries(prefs["vocabulary"])]
+            if vocab != t.vocabulary:
+                t.vocabulary = vocab
+                changed = True
+        self.cleaner.remove_fillers = t.remove_fillers
+        self.vocab = vocabulary.parse_entries(t.vocabulary)
+        self.transcriber.hint_terms = vocabulary.prompt_terms(self.vocab)
+        return changed
+
+    # ---- "Parar após silêncio"
+    def _silence_watch(self) -> None:
+        while not self._stop.wait(0.5):
+            limit = int(self.cfg.audio.auto_stop_silence_s or 0)
+            if limit <= 0 or not self._listening or self._ptt_active:
+                continue
+            if self._busy or not self.segment_q.empty():
+                self._last_speech = max(self._last_speech, time.monotonic() - limit / 2)
+                continue
+            if time.monotonic() - self._last_speech >= limit:
+                log.info("auto-stop: %d s without speech", limit)
+                self.stop_listening()
+                self.bridge.toast.emit(f"Parei de ouvir após {limit} s de silêncio", "info")
 
     def copy_last(self) -> None:
         if self._last_final_text:
@@ -523,6 +598,7 @@ class Orchestrator:
             seg = self.segment_q.get(timeout=0.5)
         except queue.Empty:
             return None
+        self._last_speech = time.monotonic()       # the segmenter only emits voiced audio
         while not seg.is_final and not self.segment_q.empty():
             try:
                 seg = self.segment_q.get_nowait()
@@ -552,12 +628,18 @@ class Orchestrator:
         if seg.is_final:
             self._emit_status(AppState.PROCESSING, "Transcrevendo")
         prompt = self._last_final[-200:] if seg.is_final else None
+        self._refresh_hints()
         ev: TranscriptEvent = self.transcriber.transcribe(seg, prompt=prompt)
         ev.time_to_text_ms = (time.monotonic() - seg.emitted_at) * 1000.0
         self._adapt_to_load(ev)
 
+        self.cleaner.language = ev.language
         ev.text = self.cleaner.clean(ev.text, previous=self._last_final if seg.is_final else "",
                                      is_final=seg.is_final)
+        if ev.text and self.vocab:
+            ev.text = vocabulary.apply_corrections(ev.text, self.vocab)
+        if seg.is_final and ev.text and self.cfg.text.ai_cleanup:
+            ev.text = self._ai_clean(ev.text, ev.language)
         if seg.is_final:
             back = AppState.LISTENING if self._listening else AppState.READY
             self._emit_status(back, "Ouvindo" if back == AppState.LISTENING else "Pronto")
@@ -588,6 +670,18 @@ class Orchestrator:
         except Exception:
             log.exception("could not save history")
         log.info("final (%.0f ms ttt, rtf %.2f): %s", ev.time_to_text_ms, ev.rtf, ev.text)
+
+    def _ai_clean(self, text: str, language: str | None) -> str:
+        """Claude cleanup of a final (text only). Any failure keeps the raw text + quiet toast."""
+        out = self.ai.clean(text, language)
+        if out is None:
+            now = time.monotonic()
+            if now - self._ai_notice_at > 60:          # one notice per minute at most
+                self._ai_notice_at = now
+                self.bridge.toast.emit(f"Limpeza com IA indisponível ({self.ai.last_error}) — "
+                                       "texto original inserido", "info")
+            return text
+        return out
 
     def _adapt_to_load(self, ev: TranscriptEvent) -> None:
         """Graceful degradation when the CPU/GPU can't keep up.
@@ -710,7 +804,7 @@ def _setup_logging(verbose: bool) -> None:
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="ecoa", description="Real-time local voice-to-text")
-    p.add_argument("--model", help="tiny|base|small|medium|large-v3|distil-large-v3")
+    p.add_argument("--model", help="speech model id (see ecoa.model_catalog), e.g. small, large-v3-turbo, parakeet-tdt-0.6b-v3")
     p.add_argument("--language", help="force language, e.g. pt or en (default: auto)")
     p.add_argument("--device", choices=["auto", "cpu", "cuda"])
     p.add_argument("--compute-type", help="int8 | int8_float16 | float16 | float32")
@@ -779,7 +873,7 @@ def main(argv: list[str] | None = None) -> int:
     orch = Orchestrator(cfg, lazy=args.background)
     if args.ui == "premium":
         from .ui import PremiumUI            # lazy: classic mode never loads the glass UI
-        gui = PremiumUI(cfg.ui, hotkeys=cfg.hotkeys, model=cfg.model)
+        gui = PremiumUI(cfg.ui, hotkeys=cfg.hotkeys, model=cfg.model, app_cfg=cfg)
         gui.requestSettings.connect(orch.apply_settings)
         gui.requestGpuReload.connect(orch.reload_model)
         gui.visibilityChanged.connect(orch.on_visibility)

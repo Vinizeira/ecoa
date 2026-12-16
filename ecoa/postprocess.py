@@ -61,6 +61,21 @@ DEFAULT_FILLERS: tuple[str, ...] = (
 #: ordinary fillers.
 DEFAULT_AMBIGUOUS_FILLERS: tuple[str, ...] = ("um", "ah", "eh", "hm")
 
+#: Per-language fillers that are also real words ("tipo" = "type", "este" = "this"), removed
+#: only in a clear hesitation context (isolated by commas / sentence start, like the ambiguous
+#: list) and only when the utterance is in that language.
+LANGUAGE_FILLERS: dict[str, tuple[str, ...]] = {
+    "pt": ("tipo", "assim", "então tipo", "sabe"),
+    "es": ("este", "eh", "pues", "o sea", "bueno"),
+    "en": ("like", "you know", "i mean"),
+}
+#: Per-language hesitation sounds that are never words: always removed in that language.
+LANGUAGE_SOUNDS: dict[str, tuple[str, ...]] = {
+    "pt": ("éh", "hã", "ãã"),
+    "es": ("ehm", "emm", "mmm"),
+    "en": ("uhm", "uh-huh"),
+}
+
 # Characters considered sentence terminators.
 _TERMINATORS = ".?!…"
 # Closing characters that may legitimately follow a terminator: `."` or `?)`.
@@ -114,6 +129,10 @@ class TextCleaner:
         self._filler_re = self._compile_fillers(self.fillers, strict=False)
         self._ambiguous_re = self._compile_fillers(self.ambiguous_fillers, strict=True)
         self._ambiguous_loose_re = self._compile_fillers(self.ambiguous_fillers, strict=False)
+        #: master switch ("Remover palavras de preenchimento")
+        self.remove_fillers = True
+        self._lang_strict = {k: self._compile_fillers(v, strict=True) for k, v in LANGUAGE_FILLERS.items()}
+        self._lang_sounds = {k: self._compile_fillers(v, strict=False) for k, v in LANGUAGE_SOUNDS.items()}
 
     # ------------------------------------------------------------------ public API
     def clean(self, text: str, previous: str = "", is_final: bool = True) -> str:
@@ -131,7 +150,8 @@ class TextCleaner:
             return ""
         try:
             out = self._collapse_whitespace(text)
-            out = self._remove_fillers(out)
+            if self.remove_fillers:
+                out = self._remove_fillers(out)
             out = self._collapse_repeats(out)
             if previous:
                 out = self._strip_overlap(out, previous)
@@ -192,7 +212,12 @@ class TextCleaner:
             return m.group(0)
 
         patterns: list[tuple[re.Pattern[str] | None, object]] = [(self._filler_re, repl)]
-        if (self.language or "").lower().startswith("en"):
+        lang = (self.language or "").lower()[:2]
+        if lang in self._lang_sounds:
+            patterns.append((self._lang_sounds[lang], repl))
+        if lang in self._lang_strict:
+            patterns.append((self._lang_strict[lang], repl_strict))
+        if lang == "en":
             patterns.append((self._ambiguous_loose_re, repl))
         else:
             patterns.append((self._ambiguous_re, repl_strict))
