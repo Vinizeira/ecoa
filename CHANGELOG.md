@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (0.1.5)
+
+### Changed
+- Installers are now published to the public [ecoa-releases](https://github.com/Vinizeira/ecoa-releases/releases/latest)
+  repository, so downloads and in-app updates work while the source repository stays private.
+  The updater now reads releases from there.
+
 ## 0.1.4 - 2026-12-16
 
 ### Fixed

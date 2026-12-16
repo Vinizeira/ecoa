@@ -58,3 +58,28 @@ jobs:
         with:
           files: dist/installer/Ecoa-Setup-*.exe
           generate_release_notes: true
+
+      # Optional: mirror the release to the public releases-only repo (downloads + in-app updates).
+      # Needs secret ECOA_RELEASES_TOKEN (fine-grained PAT, Contents read/write on ecoa-releases only).
+      - name: Publish to public ecoa-releases
+        env:
+          GH_TOKEN: ${{ secrets.ECOA_RELEASES_TOKEN }}
+          SOURCE_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          SOURCE_REPO: ${{ github.repository }}
+          TARGET_REPO: Vinizeira/ecoa-releases
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "ECOA_RELEASES_TOKEN not set; skipping the public release."
+            exit 0
+          fi
+          VERSION="${TAG#v}"
+          FILE="dist/installer/Ecoa-Setup-${VERSION}.exe"
+          SHA="$(sha256sum "$FILE" | cut -d' ' -f1)"
+          GH_TOKEN="$SOURCE_TOKEN" gh release view "$TAG" -R "$SOURCE_REPO" --json body -q .body > notes.md
+          printf '\n\n**SHA-256:** `%s`\n' "$SHA" >> notes.md
+          if gh release view "$TAG" -R "$TARGET_REPO" >/dev/null 2>&1; then
+            echo "$TARGET_REPO already has $TAG; skipping."
+            exit 0
+          fi
+          gh release create "$TAG" "$FILE" -R "$TARGET_REPO" --title "Ecoa ${VERSION}" --notes-file notes.md
