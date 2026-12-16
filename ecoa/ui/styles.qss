@@ -588,6 +588,26 @@ QLabel[role="error"] {
     font-size: {{fs_small}};
 }
 
+QLabel[role="value"][tone="warning"] {
+    color: {{warning}};
+}
+
+QLabel[role="value"][tone="success"] {
+    color: {{success}};
+}
+
+QLabel[role="value"][tone="muted"] {
+    color: {{text_secondary}};
+}
+
+QLabel[role="caption"][tone="success"] {
+    color: {{success}};
+}
+
+QPushButton[role="swatch"]:disabled {
+    border: 2px solid {{input_border}};
+}
+
 QLabel[role="caption"][tone="danger"] {
     color: {{danger}};
 }

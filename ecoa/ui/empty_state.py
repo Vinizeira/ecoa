@@ -114,6 +114,7 @@ class EmptyState(QWidget):
     """Mascot + title + help + keycaps + primary button (docked window, no history yet)."""
 
     requestToggleListen = pyqtSignal()
+    requestPickMic = pyqtSignal()
 
     def __init__(self, parent: "QWidget | None" = None, *, mascot_size: int = 112) -> None:
         require_qt()
@@ -149,6 +150,13 @@ class EmptyState(QWidget):
         self.button.setMinimumWidth(184)
         self.button.clicked.connect(lambda *_: self.requestToggleListen.emit())
         lay.addWidget(self.button, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.button_mic = QPushButton("Escolher microfone")
+        self.button_mic.setProperty("variant", "ghost")
+        self.button_mic.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.button_mic.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.button_mic.clicked.connect(lambda *_: self.requestPickMic.emit())
+        self.button_mic.hide()
+        lay.addWidget(self.button_mic, 0, Qt.AlignmentFlag.AlignHCenter)
         lay.addStretch(2)
         self._state = ""
         self._refresh_rec_icon()
@@ -201,6 +209,7 @@ class EmptyState(QWidget):
         st = self.button.style()
         st.unpolish(self.button)
         st.polish(self.button)
+        self.button_mic.setVisible(key == "error")        # microphone problems: jump to the picker
         self.keys.setVisible(ready)                       # no keycaps while listening / error / loading
         loading = key == "loading"
         self.progress.setVisible(loading)
