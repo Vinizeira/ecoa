@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.1.4)
+## 0.1.4 - 2026-12-16
 
 ### Added
 - **Automatic update check**: when the installed app opens, Ecoa asks GitHub for the latest
