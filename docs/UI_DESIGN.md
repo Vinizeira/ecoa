@@ -186,3 +186,13 @@ Esta é uma análise conceitual de padrões de UX observáveis nessa categoria d
 - `py -m ecoa.ui.ui_components`: valida o mapeamento dBFS e o envelope (barra cheia abaixo de 15 % em 400 ms, acima de 90 % em 64 ms).
 - `py -m ecoa.ui.icons`: as 10 SVGs são XML válido.
 - **Não verificado:** a renderização real com Qt, o blur nativo do Windows e o comportamento de foco. O PyQt6 não está instalado aqui.
+
+
+## Mascote, estado vazio e bandeja (v2)
+
+- **Mascote** (`ecoa/ui/mascot.py`): `MascotView` mostra `ecoa-bat-<estado>.svg` (nítido em qualquer tamanho). Mapeamento: carregando→processing, pronto→idle (sleeping após 60 s), ouvindo→listening, falando→speaking, transcrevendo→processing, erro→error; após um final, `success` por 1,2 s. Balanço suave (2,5 px, 3 s) e cross-fade com escala entre estados; o timer (30 fps) só roda com a janela visível. Sem o arquivo, desenha um morcego placeholder com QPainter.
+- **Estado vazio** (`ecoa/ui/empty_state.py`): mascote, título ("Pode falar, eu tô ouvindo." / "Pronto quando você estiver"), uma linha de ajuda, o atalho em `KeycapChip` e o botão primário "Começar a ouvir". Na pílula, versão compacta (só keycaps + 1-2 palavras).
+- **Histórico em cards** (`ecoa/ui/history.py`): horário, chip de idioma, botão de copiar ao passar o mouse; texto selecionável; entrada com fade/slide.
+- **Janela completa**: arraste pelo cabeçalho ou áreas vazias. Solta a até 24 px da borda esquerda/direita da tela, encaixa ali (altura total); senão fica flutuante onde foi solta. Redimensiona por todas as bordas/cantos; posição e tamanho são salvos (QSettings) e voltam para uma tela conectada se o monitor sumir. Menu: Flutuante / Ancorar à esquerda / à direita / cantos. Duplo clique no cabeçalho oculta.
+- **Bandeja primeiro**: `--background` (`--minimized`) inicia só com o ícone da bandeja e sem carregar o modelo. Fechar/ocultar nunca encerra (aviso na primeira vez); "Sair do Ecoa" fica no menu da bandeja. Clique no ícone alterna a janela; duplo clique abre a visão completa. O modelo carrega ao mostrar a janela ou começar a ouvir e é liberado após 5/10/30 min de inatividade (configurável). Sem timers com a janela oculta.
+- **Desfoque nativo do Windows** é opcional (Configurações → Desempenho, ou `ECOA_BACKDROP=1`): por padrão só o vidro simulado, que não deixa rastros ao mover a janela.
