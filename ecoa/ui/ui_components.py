@@ -251,8 +251,20 @@ def apply_drop_shadow(widget: "QWidget", blur: float = 32.0, dy: float = 8.0,
 
 
 # --------------------------------------------------------------------------- native backdrop
+def native_backdrop_wanted(preference: bool = False) -> bool:
+    """Is the native backdrop wanted? OFF by default; opt in via Settings or ``ECOA_BACKDROP=1``.
+
+    ``ECOA_BACKDROP`` (``WF_BACKDROP`` legacy) wins over the stored preference in both
+    directions (``0`` forces it off).
+    """
+    env = os.environ.get("ECOA_BACKDROP", os.environ.get("WF_BACKDROP"))
+    if env is not None and env.strip() != "":
+        return env.strip().lower() in ("1", "true", "yes", "on")
+    return bool(preference)
+
+
 def enable_native_backdrop(widget: "QWidget", dark: bool = True,
-                           tint: RGBA = (20, 24, 33, 110)) -> str:
+                           tint: RGBA = (20, 24, 33, 110), enabled: bool | None = None) -> str:
     """Try to put a real blurred backdrop behind a top-level ``widget``.
 
     Returns the backend that was accepted, or ``"none"`` (simulated glass only).
@@ -273,10 +285,12 @@ def enable_native_backdrop(widget: "QWidget", dark: bool = True,
     * **macOS / Linux** - not implemented here (would need NSVisualEffectView via
       PyObjC or compositor-specific hints such as KWin blur); simulated glass is used.
 
-    Set ``ECOA_BACKDROP=0`` to disable the attempt entirely.
+    Disabled by default (it can cause trails / flicker on some GPUs): it only runs when
+    ``enabled`` is true, or - if ``enabled`` is None - when ``ECOA_BACKDROP=1`` is set.
     """
-    backdrop = os.environ.get("ECOA_BACKDROP", os.environ.get("WF_BACKDROP", "1"))  # WF_ = legacy name
-    if sys.platform != "win32" or backdrop.strip() in ("0", "false", "no"):
+    if enabled is None:
+        enabled = native_backdrop_wanted(False)
+    if sys.platform != "win32" or not enabled:
         return "none"
     try:
         import ctypes
@@ -444,10 +458,10 @@ class WaveformVisualizer(QWidget):
       180 ms - so after speech stops bars glide to flat in ~400 ms (2.2 tau).
     * Level pushes older than 150 ms count as silence: if frames stop arriving the
       waveform still decays instead of freezing mid-air.
-    * Paused (not listening): an idle "breathing" travelling wave (2.6 s period)
-      fades in - the app looks alive but calm.
-    * The 16 ms timer runs only while visible and something moves; when listening
-      in silence and fully decayed it stops and the next level push restarts it.
+    * Paused (not listening): bars glide to a calm static low profile and the timer
+      stops - an idle app costs 0 timers (no "breathing" animation).
+    * The 16 ms timer runs only while visible and something moves (speech, or the
+      ~400 ms decay after it); once settled it stops and the next push restarts it.
     """
 
     ATTACK_S = 0.025
@@ -458,7 +472,6 @@ class WaveformVisualizer(QWidget):
         require_qt()
         super().__init__(parent)
         self._n = max(8, int(bars))
-        self._levels = [0.0] * self._n
         c = (self._n - 1) / 2.0
         # Gaussian centre weighting (sigma ~ 42 % of width) with a 30 % floor.
         self._profile = [0.30 + 0.70 * math.exp(-(((i - c) / (0.42 * self._n)) ** 2)) for i in range(self._n)]
@@ -466,8 +479,8 @@ class WaveformVisualizer(QWidget):
         self._speed = [4.2 + 2.6 * ((i * 0.618034) % 1.0) for i in range(self._n)]
         self._input = 0.0
         self._last_push = 0.0
+        self._levels = [0.06 * pr for pr in self._profile]       # starts at the resting profile
         self._mode = "paused"            # "active" | "paused" | "error"
-        self._breath = 1.0               # 0..1 blend of the idle breathing wave
         self._t0 = time.monotonic()
         self._last_tick = self._t0
         self._glow = glow
@@ -525,24 +538,21 @@ class WaveformVisualizer(QWidget):
         self._last_tick = now
         t = now - self._t0
         level = self._input if (self._mode == "active" and now - self._last_push < self.STALE_S) else 0.0
-        breath_target = 1.0 if self._mode == "paused" else 0.0
-        self._breath = smooth_step(self._breath, breath_target, dt, 0.35, 0.25)
+        resting = 0.06 if self._mode == "paused" else 0.0   # paused: a calm, *static* low profile
 
         moving = False
         for i in range(self._n):
             wobble = 0.55 + 0.45 * (0.5 + 0.5 * math.sin(t * self._speed[i] + self._phase[i]))
-            target = level * self._profile[i] * wobble
-            if self._breath > 0.001:
-                # Travelling idle wave: low amplitude, slow, centre-weighted.
-                wave = 0.5 + 0.5 * math.sin(2 * math.pi * t / (MOTION["breath"] / 1000.0) - i * 0.28)
-                target = max(target, self._breath * self._profile[i] * (0.04 + 0.10 * wave))
+            target = max(level * self._profile[i] * wobble, resting * self._profile[i])
             new = smooth_step(self._levels[i], target, dt, self.ATTACK_S, self.RELEASE_S)
-            if abs(new - self._levels[i]) > 0.0005 or new > 0.002:
+            if abs(new - target) > 0.002:
                 moving = True
             self._levels[i] = new
 
-        if not moving and self._mode != "paused" and level == 0.0:
-            self._timer.stop()          # decayed to flat: sleep until the next push
+        if not moving and level == 0.0:
+            # Settled (decayed to flat / resting): 0 timers until the next level push or mode change.
+            self._levels = [resting * self._profile[i] for i in range(self._n)]
+            self._timer.stop()
         self.update()
 
     # ------------------------------------------------------------------ Qt events
@@ -634,7 +644,7 @@ class StatusDot(QWidget):
         self._color = qcolor(current_theme().rgba(self._role))
         self._t0 = time.monotonic()
         self._timer = QTimer(self)
-        self._timer.setInterval(16)
+        self._timer.setInterval(33)          # pulses are slow (0.9-1.6 s): 30 fps is plenty
         self._timer.timeout.connect(self.update)
         self._anim = QVariantAnimation(self)
         self._anim.setDuration(MOTION["base"])
