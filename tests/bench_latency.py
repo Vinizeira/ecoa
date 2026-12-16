@@ -65,8 +65,9 @@ def run(wav: str, model: str, device: str, ptt: bool) -> dict:
     cfg.model.model_size, cfg.model.device = model, device
     cfg.model.idle_unload_min = 0
     orch = Orchestrator(cfg, config_writer=lambda *_a, **_k: None, lazy=True)
-    events: list[tuple[float, bool, str]] = []
-    orch.bridge.transcript.connect(lambda ev: events.append((time.monotonic(), ev.is_final, ev.text)),
+    events: list[tuple[float, bool, str, int]] = []
+    orch.bridge.transcript.connect(lambda ev: events.append((time.monotonic(), ev.is_final, ev.text,
+                                                             ev.utterance_id)),
                                    type=Qt.ConnectionType.DirectConnection)
     orch.transcriber.load()
     orch.transcriber.warmup()
@@ -106,11 +107,15 @@ def run(wav: str, model: str, device: str, ptt: bool) -> dict:
     orch._stop.set()
     orch.segmenter.stop()
 
+    # One utterance per region (the WAV's pauses are longer than silence_to_end_ms): match by
+    # utterance id so a late final (slow CPU) still counts for its own region.
+    uids = sorted({e[3] for e in events})
+    by_id = len(uids) == len(regions)
     rows = []
     for n, (a, b) in enumerate(regions):
         start, end = t0 + a, t0 + b
         nxt = t0 + regions[n + 1][0] if n + 1 < len(regions) else float("inf")
-        mine = [e for e in events if start <= e[0] < nxt]
+        mine = [e for e in events if (e[3] == uids[n] if by_id else start <= e[0] < nxt)]
         partials = [e[0] for e in mine if not e[1] and e[0] <= end]
         finals = [e[0] for e in mine if e[1] and e[2]]
         ref = releases[n] if ptt and n < len(releases) else end
