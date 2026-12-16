@@ -487,3 +487,127 @@ QLineEdit:focus,
 QSpinBox:focus {
     border: 1px solid {{accent}};
 }
+
+/* ------------------------------------------------------------------ v2: containers */
+QWidget#DockHeader,
+QWidget#EmptyState,
+QWidget#SettingsPage,
+QStackedWidget,
+QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+
+/* ------------------------------------------------------------------ keycaps (shortcut chips) */
+QLabel[role="keycap"] {
+    background: {{input_bg}};
+    color: {{text}};
+    border: 1px solid {{input_border}};
+    border-bottom: 3px solid {{input_border}};
+    border-radius: {{r_xs}};
+    padding: 3px 10px;
+    min-width: 12px;
+    font-size: {{fs_small}};
+    font-weight: 700;
+}
+
+QLabel[role="keycap"][size="compact"] {
+    padding: 0px 6px;
+    border-bottom: 2px solid {{input_border}};
+    font-size: {{fs_caption}};
+}
+
+/* ------------------------------------------------------------------ history cards */
+QLabel[role="body"] {
+    font-size: {{fs_body_lg}};
+    color: {{text}};
+    selection-background-color: {{selection_bg}};
+    selection-color: {{text}};
+}
+
+QLabel[role="body"][partial="true"] {
+    color: {{text_muted}};
+    font-style: italic;
+}
+
+QLabel[role="chip"][size="small"] {
+    min-height: 12px;
+    padding: 0px 8px;
+    border-radius: 9px;
+    font-size: {{fs_caption}};
+}
+
+/* ------------------------------------------------------------------ settings navigation */
+QPushButton[role="nav"] {
+    background: transparent;
+    color: {{text_secondary}};
+    border: 1px solid transparent;
+    border-radius: {{r_md}};
+    padding: 10px {{sp_md}};
+    text-align: left;
+    font-weight: 600;
+}
+
+QPushButton[role="nav"]:hover {
+    background: {{hover_bg}};
+    color: {{text}};
+}
+
+QPushButton[role="nav"]:checked {
+    background: {{accent_soft}};
+    color: {{text}};
+    border: 1px solid {{accent_border}};
+}
+
+QPushButton[role="hotkey"] {
+    background: {{input_bg}};
+    color: {{text}};
+    border: 1px solid {{input_border}};
+    border-bottom: 3px solid {{input_border}};
+    border-radius: {{r_sm}};
+    padding: 6px {{sp_md}};
+    font-weight: 700;
+}
+
+QPushButton[role="hotkey"]:hover {
+    border: 1px solid {{accent_border}};
+    border-bottom: 3px solid {{accent_border}};
+}
+
+QPushButton[role="hotkey"][recording="true"] {
+    background: {{accent_soft}};
+    color: {{accent_text}};
+    border: 1px solid {{accent}};
+    border-bottom: 3px solid {{accent}};
+}
+
+QPushButton[role="hotkey"][invalid="true"] {
+    border: 1px solid {{danger}};
+    border-bottom: 3px solid {{danger}};
+}
+
+QLabel[role="error"] {
+    color: {{danger}};
+    font-size: {{fs_small}};
+}
+
+QLabel[role="caption"][tone="danger"] {
+    color: {{danger}};
+}
+
+QLabel[role="caption"][tone="warning"] {
+    color: {{warning}};
+}
+
+/* ------------------------------------------------------------------ progress bar (downloads) */
+QProgressBar {
+    background: {{input_bg}};
+    border: none;
+    border-radius: 4px;
+    min-height: 8px;
+    max-height: 8px;
+}
+
+QProgressBar::chunk {
+    border-radius: 4px;
+    background: qlineargradient(x1: 0, y1: 0, x2: 1, y2: 0, stop: 0 {{accent}}, stop: 1 {{accent_2}});
+}

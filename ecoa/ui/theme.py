@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -28,6 +29,17 @@ log = logging.getLogger(__name__)
 
 RGBA = tuple[int, int, int, int]
 
+def resource_path(*parts: str) -> Path:
+    """Absolute path of a bundled resource, from source *and* from a PyInstaller build.
+
+    Source tree: relative to the repository root. Frozen: relative to ``sys._MEIPASS``
+    (``packaging/ecoa.spec`` copies ``ecoa/ui/assets`` to the same relative path).
+    """
+    base = Path(getattr(sys, "_MEIPASS", "") or Path(__file__).resolve().parents[2])
+    return base.joinpath(*parts)
+
+
+ASSETS_DIR = resource_path("ecoa", "ui", "assets")
 QSS_PATH = Path(__file__).with_name("styles.qss")
 _TOKEN_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
 
