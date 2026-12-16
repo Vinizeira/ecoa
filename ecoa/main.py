@@ -29,8 +29,10 @@ import time
 from logging.handlers import RotatingFileHandler
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import QApplication
 
+from . import gpu_setup
 from .audio import AudioStreamer, Segmenter, VoiceActivityDetector
 from .config import APP_DIR, AppConfig
 from .events import AppState, AudioSegment, StatusEvent, TranscriptEvent
@@ -137,10 +139,23 @@ class Orchestrator:
             self.bridge.status.emit(StatusEvent(AppState.READY, "Ready",
                                                 detail=self._hotkey_hint()))
             self.bridge.toast.emit(f"Ready — {self._hotkey_hint()}", "info")
+            self._maybe_hint_gpu()
         except Exception as exc:
             log.exception("model load failed")
             self.bridge.status.emit(StatusEvent(AppState.ERROR, "Model failed to load", str(exc)))
             self.bridge.toast.emit(f"Model failed to load: {exc}", "error")
+
+    def _maybe_hint_gpu(self) -> None:
+        """One-time toast: NVIDIA GPU present, but running on CPU because CUDA libs are missing."""
+        marker = APP_DIR / ".gpu_hint_shown"
+        try:
+            if (self.transcriber.device == "cpu" and not marker.exists()
+                    and not gpu_setup.cuda_installed() and gpu_setup.has_nvidia_gpu()):
+                self.bridge.toast.emit(
+                    "Placa NVIDIA detectada — ative a aceleração em Configurações", "info")
+                marker.write_text("1", encoding="utf-8")
+        except Exception:  # a hint must never disturb start-up
+            log.debug("gpu hint skipped", exc_info=True)
 
     def _hotkey_hint(self) -> str:
         h = self.cfg.hotkeys
@@ -358,6 +373,55 @@ class Orchestrator:
         self.bridge.toast.emit(message, "error")
 
 
+# ==================================================================== single instance
+SINGLE_INSTANCE_NAME = "EcoaSingleInstance"   # also the Inno Setup AppMutex
+_mutex_handle = None                          # kept alive for the process lifetime
+
+
+def _acquire_single_instance_mutex() -> bool:
+    """Create the named mutex. False if another Ecoa already owns it (Windows only).
+
+    The Inno Setup installer/uninstaller watches the same name (``AppMutex``) so it
+    can ask the user to close Ecoa before touching its files.
+    """
+    global _mutex_handle
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.restype = ctypes.c_void_p
+    _mutex_handle = kernel32.CreateMutexW(None, False, SINGLE_INSTANCE_NAME)
+    return ctypes.get_last_error() != 183          # ERROR_ALREADY_EXISTS
+
+
+def _notify_running_instance() -> None:
+    """Ask the already-running Ecoa to show its window (best effort)."""
+    sock = QLocalSocket()
+    sock.connectToServer(SINGLE_INSTANCE_NAME)
+    if sock.waitForConnected(1500):
+        sock.write(b"show")
+        sock.waitForBytesWritten(1000)
+        sock.disconnectFromServer()
+
+
+def _listen_for_second_launch(gui) -> QLocalServer:
+    """Show/raise ``gui`` whenever a second Ecoa is launched and hands over to us."""
+    QLocalServer.removeServer(SINGLE_INSTANCE_NAME)   # stale pipe from a crashed run
+    server = QLocalServer()
+    server.listen(SINGLE_INSTANCE_NAME)
+
+    def _on_connection() -> None:
+        conn = server.nextPendingConnection()
+        if conn is not None:
+            conn.close()
+        gui.setVisible(True)
+        for method in ("raise_", "activateWindow"):
+            getattr(gui, method, lambda: None)()
+
+    server.newConnection.connect(_on_connection)
+    return server
+
+
 # ==================================================================== entry point
 def _setup_logging(verbose: bool) -> None:
     APP_DIR.mkdir(parents=True, exist_ok=True)
@@ -365,12 +429,13 @@ def _setup_logging(verbose: bool) -> None:
     file_h = RotatingFileHandler(APP_DIR / "ecoa.log", maxBytes=2_000_000,
                                  backupCount=3, encoding="utf-8")
     file_h.setFormatter(fmt)
-    con_h = logging.StreamHandler()
-    con_h.setFormatter(fmt)
     root = logging.getLogger()
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
     root.addHandler(file_h)
-    root.addHandler(con_h)
+    if sys.stderr is not None:            # windowed (no-console) builds have no stderr
+        con_h = logging.StreamHandler()
+        con_h.setFormatter(fmt)
+        root.addHandler(con_h)
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -383,6 +448,10 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--mode", choices=MODES)
     p.add_argument("--ui", choices=["premium", "classic"], default="premium",
                    help="premium = glass Focus/Docked UI (default); classic = simple overlay card")
+    p.add_argument("--setup-gpu", action="store_true",
+                   help="download the NVIDIA CUDA libraries (cuBLAS/cuDNN) for GPU acceleration and exit")
+    p.add_argument("--dry-run", action="store_true",
+                   help="with --setup-gpu: only resolve the download URLs and sizes")
     p.add_argument("--list-devices", action="store_true", help="list microphones and exit")
     p.add_argument("--save-config", action="store_true", help="write effective config and exit")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -397,6 +466,15 @@ def main(argv: list[str] | None = None) -> int:
         for d in AudioStreamer.list_devices():
             print(d)
         return 0
+
+    if args.setup_gpu:                      # run by the installer; own process, own dialog
+        if args.dry_run:
+            for w in gpu_setup.download_cuda(dry_run=True):
+                msg = f"{w.name} {w.version}  {w.size / 1e6:.0f} MB  sha256={w.sha256}  {w.url}"
+                log.info("dry-run: %s", msg)
+                print(msg)
+            return 0
+        return gpu_setup.run_gui()
 
     cfg = AppConfig.load()
     if args.model:
@@ -420,6 +498,11 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("Ecoa")
     app.setQuitOnLastWindowClosed(False)          # lives in the tray when hidden
 
+    if not _acquire_single_instance_mutex():      # a second launch just surfaces the first
+        log.info("Ecoa is already running; activating the existing window")
+        _notify_running_instance()
+        return 0
+
     orch = Orchestrator(cfg)
     if args.ui == "premium":
         from .ui import PremiumUI            # lazy: classic mode never loads the glass UI
@@ -442,6 +525,7 @@ def main(argv: list[str] | None = None) -> int:
     gui.requestQuit.connect(app.quit)
     app.aboutToQuit.connect(orch.shutdown)
 
+    single_instance_server = _listen_for_second_launch(gui)   # noqa: F841 (must stay referenced)
     gui.set_mode(orch.mode)
     gui.on_state(StatusEvent(AppState.LOADING, f"Loading {cfg.model.model_size} model…"))
     gui.show()

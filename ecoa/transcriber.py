@@ -37,6 +37,7 @@ from typing import Any
 
 import numpy as np
 
+from ecoa import gpu_setup
 from ecoa.config import ModelConfig
 from ecoa.events import AppState, AudioSegment, StatusEvent, TranscriptEvent
 
@@ -48,26 +49,36 @@ os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 
 def _register_cuda_dlls() -> None:
-    """Make pip-installed CUDA libraries (nvidia-cublas-cu12, nvidia-cudnn-cu12) loadable.
+    """Make CUDA libraries (cuBLAS / cuDNN 9) loadable by CTranslate2 on Windows.
 
     CTranslate2 loads cublas64_12.dll / cudnn*.dll lazily with LoadLibrary, which does
-    not look inside site-packages. Adding each wheel's ``bin`` folder to the DLL search
-    path (and PATH, which LoadLibrary also honours) lets GPU inference work without a
-    system-wide CUDA install. No-op on non-Windows or when the wheels are absent.
+    not look inside site-packages. Two sources are registered on the DLL search path
+    (and PATH, which LoadLibrary also honours), so no system-wide CUDA install is needed:
+
+    * ``%LOCALAPPDATA%\\Ecoa\\cuda`` - filled on demand by :mod:`ecoa.gpu_setup`
+      (installed app);
+    * the ``nvidia-cublas-cu12`` / ``nvidia-cudnn-cu12`` wheels (development venv).
+
+    No-op on non-Windows or when neither is present.
     """
     if sys.platform != "win32":
         return
+    dirs: list[Path] = []
+    if gpu_setup.cuda_installed():
+        dirs.append(gpu_setup.cuda_dir())
     try:
         import nvidia  # type: ignore[import-not-found]  # namespace package from the wheels
     except ImportError:
-        return
-    for root in getattr(nvidia, "__path__", []):
-        for bin_dir in Path(root).glob("*/bin"):
-            try:
-                os.add_dll_directory(str(bin_dir))
-            except OSError:
-                continue
-            os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+        pass
+    else:
+        for root in getattr(nvidia, "__path__", []):
+            dirs.extend(Path(root).glob("*/bin"))
+    for bin_dir in dirs:
+        try:
+            os.add_dll_directory(str(bin_dir))
+        except OSError:
+            continue
+        os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
 
 
 _register_cuda_dlls()
