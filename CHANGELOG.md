@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Ecoa is now open source under the GNU GPL v3.0 (previously MIT), matching the license of its
+  PyQt6 GUI toolkit.
+- Design, brand and marketing working files are no longer part of the repository.
+
+### Added
+- A 2-minute demo video in the README.
+
 ## 0.1.5 - 2026-12-16
 
 ### Changed
