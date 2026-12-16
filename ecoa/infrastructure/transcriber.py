@@ -244,6 +244,8 @@ class Transcriber:
         self.spec = model_catalog.find_spec(cfg.model_size)
         #: last language chosen by restricted auto-detection (partials reuse it)
         self._auto_language: str | None = None
+        #: utterance whose own audio decided _auto_language (its final skips detection)
+        self._lang_utt: int | None = None
         #: vocabulary phrases / project name hinted to the model (set by the orchestrator)
         self.hint_terms: list[str] = []
 
@@ -290,6 +292,7 @@ class Transcriber:
         self._language = self.cfg.language
         self._language_locked = self._language is not None
         self._auto_language = None
+        self._lang_utt = None
 
     def unload(self) -> None:
         """Free the model (waits for an inference in flight). Safe to call twice."""
@@ -602,6 +605,13 @@ class Transcriber:
 
         rms = float(np.sqrt(np.mean(np.square(audio, dtype=np.float64)))) if audio.size else 0.0
         kwargs = self._decode_options(seg.is_final, prompt)
+        if self._restricted_auto and not self._language_locked:
+            # Detection is a separate encoder pass: do it on a partial while the user still
+            # speaks, so the final (the latency that matters) reuses it.
+            if seg.is_final and self._lang_utt == seg.utterance_id:
+                kwargs["language"] = self._auto_language
+            elif not seg.is_final and self._lang_utt != seg.utterance_id and audio_s >= LANG_DETECT_MIN_AUDIO_S:
+                kwargs["language"] = None
 
         t0 = time.perf_counter()
         try:
@@ -614,8 +624,11 @@ class Transcriber:
                     if chosen and chosen != detected:
                         logger.debug("language %s not allowed/likely; re-decoding as %s", detected, chosen)
                         segments, info = self._run_locked(audio, dict(kwargs, language=chosen))
-                    if chosen and (seg.is_final or self._auto_language is None):
+                    if chosen and (seg.is_final or self._auto_language is None
+                                   or audio_s >= LANG_DETECT_MIN_AUDIO_S):
                         self._auto_language = chosen
+                        if audio_s >= LANG_DETECT_MIN_AUDIO_S:
+                            self._lang_utt = seg.utterance_id
         except RuntimeError as exc:
             if "load()" in str(exc):
                 raise

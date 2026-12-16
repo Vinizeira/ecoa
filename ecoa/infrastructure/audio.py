@@ -458,7 +458,9 @@ class Segmenter(threading.Thread):
             self.finalize()
         elif self._samples >= self._max_samples:
             self._forced_cut()
-        elif self._samples - self._last_partial_at >= self._partial_samples:
+        elif voiced and self._samples - self._last_partial_at >= self._partial_samples:
+            # Voiced frames only: a pause adds no new words, and an idle model picks up the
+            # final as soon as the pause ends the utterance.
             self._last_partial_at = self._samples
             if self._voiced_frames >= self._min_speech_frames:
                 self._emit(is_final=False)
@@ -620,9 +622,9 @@ def _self_test() -> None:
         finals = [s for s in segs if s.is_final]
         partials = [s for s in segs if not s.is_final]
         assert len(finals) == 1 and segs[-1].is_final, f"utt {uid}: need exactly one final, last"
-        # Partials are timed on the utterance buffer, which also holds pre-roll (<=0.3 s) and
-        # the trailing silence that ends it (0.7 s), hence the upper bound.
-        lo = int(blen // cfg.partial_interval_s)
+        # Partials are timed on the utterance buffer, which also holds pre-roll (<=0.3 s), hence
+        # the upper bound; they only fire on voiced frames, so none during the trailing silence.
+        lo = int(blen // cfg.partial_interval_s) - 1
         hi = int((blen + 1.0) // cfg.partial_interval_s)
         assert lo <= len(partials) <= hi and partials, \
             f"utt {uid}: {len(partials)} partials for {blen}s burst"

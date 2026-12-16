@@ -1,10 +1,11 @@
 """
 Top-level windows of the premium UI: Focus pill and Docked window.
 
-* :class:`FocusPill`   - "Focus" mode. A small floating always-on-top pill: mascot + mini
-  waveform + only the latest sentence (elided) or a compact keycap hint. It can never take
-  focus (``WindowDoesNotAcceptFocus`` + ``WA_ShowWithoutActivating``), is draggable from any
-  empty area and remembers its position.
+* :class:`FocusPill`   - "Focus" mode, shown like an island: a small always-on-top pill
+  (mascot + mini waveform + the live sentence or a compact keycap hint) that PremiumUI shows
+  only while dictating and briefly after. It can never take focus
+  (``WindowDoesNotAcceptFocus`` + ``WA_ShowWithoutActivating``). It always sits top-centre of
+  the screen under the cursor; its width is free (drag a side edge) and persisted.
 * :class:`DockedWindow` - "Full" mode. A tall frameless glass window with the whole history
   (cards), the mascot, an empty state, a footer with latency + model chip.
 
@@ -52,7 +53,7 @@ log = logging.getLogger(__name__)
 
 if QT_AVAILABLE:
     from PyQt6.QtCore import QPoint, QRect, QRectF, QSettings, Qt, pyqtSignal
-    from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
+    from PyQt6.QtGui import QCursor, QGuiApplication, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (
         QFrame,
         QHBoxLayout,
@@ -84,6 +85,48 @@ ANCHOR_LABELS = {
     "bottom-left": "Canto inferior esquerdo", "bottom-right": "Canto inferior direito",
 }
 
+ISLAND_MIN_W, ISLAND_MAX_W, ISLAND_DEFAULT_W = 360, 760, 520    # glass width (px)
+ISLAND_FULL_W = 440        # below this the state label is hidden (the dot tells the state)
+ISLAND_GRIP_W = 10         # width of the draggable strip on each side edge
+
+
+def clamp_island_width(width: int) -> int:
+    return max(ISLAND_MIN_W, min(ISLAND_MAX_W, int(width)))
+
+
+def island_origin(area: "QRect", width: int, margin: int = 8) -> "QPoint":
+    """Top-left of a ``width``-wide island: horizontally centred at the top of ``area``."""
+    return QPoint(area.left() + (area.width() - width) // 2, area.top() + margin)
+
+
+class _IslandGrip(QWidget):
+    """Invisible strip on a side edge of the island: drag to resize (the island stays centred)."""
+
+    def __init__(self, pill: "FocusPill", sign: int) -> None:
+        super().__init__(pill)
+        self._pill, self._sign, self._origin = pill, sign, None
+        self.setCursor(Qt.CursorShape.SizeHorCursor)
+
+    @guarded
+    def mousePressEvent(self, event: Any) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._origin = (event.globalPosition().x(), self._pill.glass_width)
+            event.accept()
+
+    @guarded
+    def mouseMoveEvent(self, event: Any) -> None:  # noqa: N802
+        if self._origin is not None:
+            x0, w0 = self._origin       # centred island: each edge moves half the width change
+            self._pill.set_island_width(w0 + 2 * self._sign * (event.globalPosition().x() - x0), save=False)
+            event.accept()
+
+    @guarded
+    def mouseReleaseEvent(self, event: Any) -> None:  # noqa: N802
+        if self._origin is not None:
+            self._origin = None
+            self._pill.set_island_width(self._pill.glass_width)     # persist
+            event.accept()
+
 
 def _set_role(widget: "QWidget", role: str, **props: str) -> "QWidget":
     """Tag a widget for QSS ([role="..."] / [variant="..."] / [tone="..."] selectors)."""
@@ -103,18 +146,6 @@ def _repolish(widget: "QWidget") -> None:
 
 def _screen_areas() -> list["QRect"]:
     return [s.availableGeometry() for s in QGuiApplication.screens()]
-
-
-def _clamp_to_screens(pos: "QPoint", size: Any) -> "QPoint":
-    """Keep a saved position on a connected monitor (monitors can disappear)."""
-    center = pos + QPoint(size.width() // 2, size.height() // 2)
-    if QGuiApplication.screenAt(center) is not None:
-        return pos
-    screen = QGuiApplication.primaryScreen()
-    if screen is None:
-        return pos
-    area = screen.availableGeometry()
-    return QPoint(area.center().x() - size.width() // 2, area.bottom() - size.height() - 48)
 
 
 def clamp_rect_to_screens(rect: "QRect") -> "QRect":
@@ -149,14 +180,13 @@ def screen_for(point: "QPoint", name: str = "") -> Any:
 
 # =========================================================================== FocusPill
 class FocusPill(QWidget):
-    """Floating pill for Focus mode (never takes focus, draggable, position persisted)."""
+    """Island pill for Focus mode (never takes focus; fixed top-centre, free width persisted)."""
 
     requestToggleListen = pyqtSignal()
     requestDock = pyqtSignal()
     requestHide = pyqtSignal()
     requestContextMenu = pyqtSignal(object)      # QPoint (global)
 
-    WIDTH = 520        # glass width; 8 pt grid
     HEIGHT = 48
     PEEK = 32          # transparent strip above the glass where Eco peeks out
 
@@ -164,11 +194,9 @@ class FocusPill(QWidget):
         require_qt()
         super().__init__(None)
         self._settings = settings or QSettings(SETTINGS_ORG, SETTINGS_APP)
-        self._drag_offset: QPoint | None = None
-        self._dragged = False
         self._has_text = False
         self._state = "loading"
-        self.has_saved_position = isinstance(self._settings.value("focus/pos"), QPoint)
+        self.glass_width = ISLAND_DEFAULT_W
         self.setObjectName("FocusPill")
         self.setWindowTitle("Ecoa")
         self.setWindowFlags(
@@ -218,13 +246,18 @@ class FocusPill(QWidget):
         self.btn_hide.clicked.connect(lambda *_: self.requestHide.emit())
 
         self.toast_view = Toast(self.panel)
-        self.setFixedSize(self.WIDTH + 2 * SHADOW, self.PEEK + self.HEIGHT + 2 * SHADOW + 2)
+        self.setFixedHeight(self.PEEK + self.HEIGHT + 2 * SHADOW + 2)
         # Eco peeks over the top-left edge of the glass at a readable size (56 px). A child of
         # the window (not the panel) so it can overlap the strip above the glass.
         self.mascot = MascotView(56, self, idle_pose="peek", halo=False)
         self.mascot.move(SHADOW + 14, self.PEEK + SHADOW - 44)
         self.mascot.raise_()
-        self._restore_position()
+        self._grips = (_IslandGrip(self, -1), _IslandGrip(self, 1))
+        try:
+            saved = int(self._settings.value("island/width", ISLAND_DEFAULT_W))
+        except (TypeError, ValueError):
+            saved = ISLAND_DEFAULT_W
+        self.set_island_width(saved, save=False)
 
     # ------------------------------------------------------------------ API
     def set_listening(self, listening: bool) -> None:
@@ -256,53 +289,27 @@ class FocusPill(QWidget):
         rect = self.panel.glass_rect().adjusted(6, 6, -6, -6)
         self.toast_view.popup(msg, level, ms, rect)
 
-    def save_position(self) -> None:
-        self._settings.setValue("focus/pos", self.pos())
-        self.has_saved_position = True
+    def set_island_width(self, width: int, save: bool = True) -> None:
+        """Set the glass width (clamped to the min/max), stay centred at the top; optionally persist."""
+        self.glass_width = clamp_island_width(width)
+        if save:
+            self._settings.setValue("island/width", self.glass_width)
+        self.state_label.setVisible(self.glass_width >= ISLAND_FULL_W)
+        self.setFixedWidth(self.glass_width + 2 * SHADOW)
+        for grip, x in zip(self._grips, (SHADOW, self.width() - SHADOW - ISLAND_GRIP_W)):
+            grip.setGeometry(x, self.PEEK + SHADOW, ISLAND_GRIP_W, self.HEIGHT)
+            grip.raise_()
+        self.place()
 
-    def _restore_position(self) -> None:
-        pos = self._settings.value("focus/pos")
-        if isinstance(pos, QPoint):
-            self.move(_clamp_to_screens(pos, self.size()))
-            return
-        screen = QGuiApplication.primaryScreen()
+    def reset_island_width(self) -> None:
+        self._settings.remove("island/width")
+        self.set_island_width(ISLAND_DEFAULT_W, save=False)
+
+    def place(self) -> None:
+        """Move to the top centre of the screen under the mouse pointer."""
+        screen = screen_for(QCursor.pos())
         if screen is not None:
-            area = screen.availableGeometry()
-            self.move(area.right() - self.width() - 16, area.bottom() - self.height() - 16)
-
-    def place_near(self, anchor: "QRect | None") -> None:
-        """First launch: sit above the taskbar near ``anchor`` (the tray icon's rectangle)."""
-        if self.has_saved_position or anchor is None or anchor.isEmpty():
-            return
-        screen = screen_for(anchor.center())
-        area = screen.availableGeometry() if screen is not None else anchor
-        x = min(max(area.left() + 8, anchor.center().x() - self.width() // 2),
-                area.right() - self.width() - 8)
-        self.move(x, area.bottom() - self.height() - 16)
-
-    # ------------------------------------------------------------------ dragging
-    @guarded
-    def mousePressEvent(self, event: Any) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            self._dragged = False
-            event.accept()
-
-    @guarded
-    def mouseMoveEvent(self, event: Any) -> None:  # noqa: N802
-        if self._drag_offset is not None and event.buttons() & Qt.MouseButton.LeftButton:
-            self.move(event.globalPosition().toPoint() - self._drag_offset)
-            self._dragged = True
-            event.accept()
-
-    @guarded
-    def mouseReleaseEvent(self, event: Any) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton and self._drag_offset is not None:
-            self._drag_offset = None
-            if self._dragged:
-                self.move(_clamp_to_screens(self.pos(), self.size()))
-                self.save_position()
-            event.accept()
+            self.move(island_origin(screen.availableGeometry(), self.width()))
 
     @guarded
     def mouseDoubleClickEvent(self, event: Any) -> None:  # noqa: N802
@@ -318,7 +325,6 @@ class FocusPill(QWidget):
     @guarded
     def closeEvent(self, event: Any) -> None:  # noqa: N802
         """Alt+F4 only hides: Ecoa keeps running in the tray."""
-        self.save_position()
         event.ignore()
         self.requestHide.emit()
 

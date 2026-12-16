@@ -124,3 +124,30 @@ if __name__ == "__main__":
             print(f"FAIL {name}: {exc!r}")
     print(f"{len(tests) - failed}/{len(tests)} passed")
     sys.exit(1 if failed else 0)
+
+
+def test_final_reuses_language_detected_on_its_own_partial() -> None:
+    import types
+
+    import numpy as np
+
+    from ecoa.application.contracts import AudioSegment
+    from ecoa.application.settings import ModelConfig
+    from ecoa.infrastructure.transcriber import Transcriber
+
+    calls: list[str | None] = []
+
+    def transcribe(audio, **kw):
+        calls.append(kw.get("language"))
+        info = types.SimpleNamespace(language="pt", language_probability=0.9,
+                                     all_language_probs=[("pt", 0.9), ("en", 0.1)])
+        return [], info
+
+    t = Transcriber(ModelConfig(model_size="small"))
+    t._model = types.SimpleNamespace(transcribe=transcribe)
+    audio = np.zeros(32000, np.float32)                       # 2 s: long enough to trust detection
+    t.transcribe(AudioSegment(1, audio[:8000], False))        # 0.5 s partial: too short, detects once
+    t.transcribe(AudioSegment(1, audio, False))               # 2 s partial: detects for utterance 1
+    t.transcribe(AudioSegment(1, audio, True))                # its final: no detection pass
+    t.transcribe(AudioSegment(2, audio, True))                # no partial decided it: detects
+    assert calls == [None, None, "pt", None]

@@ -205,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
         gui = PremiumUI(cfg.ui, hotkeys=cfg.hotkeys, model=cfg.model, app_cfg=cfg)
         gui.requestSettings.connect(orch.apply_settings)
         gui.requestGpuReload.connect(orch.reload_model)
+        gui.requestHotkeysPaused.connect(orch.hotkeys.pause)
         gui.visibilityChanged.connect(orch.on_visibility)
         gui.requestQuitForUpdate.connect(lambda: _quit_for_update(app))
     else:
