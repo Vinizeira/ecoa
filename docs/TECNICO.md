@@ -76,16 +76,23 @@ Princípios:
 | `run.py` | Launcher fino: chama `ecoa.main.main()`. |
 | `requirements.txt` | Dependências Python. |
 | `INTERFACES.md` | Contrato entre módulos (fonte da verdade da arquitetura). |
-| `ecoa/config.py` | Dataclasses `AudioConfig`, `ModelConfig`, `UIConfig`, `HotkeyConfig`, `AppConfig`; leitura de `config.json` e overrides `ECOA_*`. |
-| `ecoa/events.py` | Tipos compartilhados: `AudioSegment`, `TranscriptEvent`, `StatusEvent`, `AppState`. |
-| `ecoa/audio.py` | `AudioStreamer` (captura + watchdog), `VoiceActivityDetector` (webrtcvad / energia), `Segmenter` (máquina de estados). |
-| `ecoa/transcriber.py` | `Transcriber`: carga do modelo, escolha de device, fallback CUDA→CPU, warmup, parciais/finais, guardas contra alucinação. |
-| `ecoa/postprocess.py` | `TextCleaner`: fillers, repetições, dedup de overlap, pontuação e capitalização (só `re`). |
-| `ecoa/gui.py` | `OverlayGUI`: overlay, pílula de estado, medidor de nível, toasts, tray e menu de contexto. |
-| `ecoa/typer.py` | `TextTyper`: injeção de texto por colar (clipboard) ou por teclas, em thread própria. |
-| `ecoa/hotkeys.py` | `HotkeyManager`: atalhos globais e push-to-talk (press/release) via pynput. |
-| `ecoa/storage.py` | `HistoryStore`: histórico em SQLite (WAL, FTS5 quando disponível), busca e exportação JSON. |
-| `ecoa/main.py` | `Orchestrator`, `QtBridge`, CLI (`_parse_args`) e ponto de entrada. |
+| `ecoa/domain/` | Regras puras de texto e vocabulário, sem dependências de UI ou sistema operacional. |
+| `ecoa/application/` | Contratos do pipeline, portas e caso de uso de processamento de transcrição. |
+| `ecoa/infrastructure/windows/window_title.py` | Adaptador Windows para obter o título da janela em foco. |
+| `ecoa/application/settings.py` | Dataclasses de configuração tipadas, sem I/O. |
+| `ecoa/infrastructure/configuration.py` | Leitura/gravação de `config.json`, migração de valores antigos e overrides `ECOA_*`/`WF_*`. |
+| `ecoa/infrastructure/paths.py` | Localização de `~/.ecoa` com suporte a `ECOA_HOME`/`WF_HOME`. |
+| `ecoa/config.py` | Facade de compatibilidade para imports e métodos `load`/`save` antigos. |
+| `ecoa/application/contracts.py` | Tipos compartilhados: `AudioSegment`, `TranscriptEvent`, `StatusEvent`, `AppState`; `ecoa/events.py` mantém compatibilidade. |
+| `ecoa/infrastructure/audio.py` | `AudioStreamer` (captura + watchdog), `VoiceActivityDetector` (webrtcvad / energia), `Segmenter` (máquina de estados). |
+| `ecoa/infrastructure/transcriber.py` | `Transcriber`: carga do modelo, escolha de device, fallback CUDA→CPU, warmup, parciais/finais, guardas contra alucinação. |
+| `ecoa/domain/text_cleaner.py` | `TextCleaner`: fillers, repetições, dedup de overlap, pontuação e capitalização (só `re`). |
+| `ecoa/presentation/overlay.py` | `OverlayGUI`: overlay, pílula de estado, medidor de nível, toasts, tray e menu de contexto. |
+| `ecoa/infrastructure/typer.py` | `TextTyper`: injeção de texto por colar (clipboard) ou por teclas, em thread própria. |
+| `ecoa/infrastructure/hotkeys.py` | `HotkeyManager`: atalhos globais e push-to-talk (press/release) via pynput. |
+| `ecoa/infrastructure/storage.py` | `HistoryStore`: histórico em SQLite (WAL, FTS5 quando disponível), busca e exportação JSON. |
+| `ecoa/runtime/orchestrator.py` | `Orchestrator`, `QtBridge` e coordenação das threads do pipeline. |
+| `ecoa/main.py` | Composition root, CLI (`_parse_args`) e ponto de entrada desktop. |
 
 ---
 

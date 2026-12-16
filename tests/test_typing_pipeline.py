@@ -19,12 +19,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np  # noqa: E402
 
-from ecoa import typer as typer_mod  # noqa: E402
+from ecoa.infrastructure import typer as typer_mod  # noqa: E402
+from ecoa.application.process_transcript import ProcessTranscript  # noqa: E402
 from ecoa.config import AppConfig  # noqa: E402
-from ecoa.events import AudioSegment, TranscriptEvent  # noqa: E402
+from ecoa.application.contracts import AudioSegment, TranscriptEvent  # noqa: E402
 from ecoa.main import Orchestrator, QtBridge  # noqa: E402
-from ecoa.postprocess import TextCleaner  # noqa: E402
-from ecoa.typer import TextTyper  # noqa: E402
+from ecoa.domain.text_cleaner import TextCleaner  # noqa: E402
+from ecoa.infrastructure.typer import TextTyper  # noqa: E402
 
 
 class _Field:
@@ -116,6 +117,7 @@ def _build(mode: str = "typing", partials: bool = True):
     orch.cleaner = TextCleaner()
     orch.cleaner.remove_fillers = False
     orch.vocab = []
+    orch.transcript_processor = ProcessTranscript(orch.cleaner, orch.vocab)
     orch.store = types.SimpleNamespace(add=lambda ev, mode: None)
     orch.transcriber = _FakeModel({})
     t = TextTyper("paste")

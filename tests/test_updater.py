@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 
-from ecoa import updater
+from ecoa.infrastructure import updater
 
 PAYLOAD = b"MZ fake installer " * 1000
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
