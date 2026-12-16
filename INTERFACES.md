@@ -1,24 +1,47 @@
-# Ecoa — module contract (source of truth for all workers)
+# Ecoa — architecture and module contracts
 
-Package layout (`ecoa/`), Python 3.10+, `from __future__ import annotations` in every file.
-Every module imports only stdlib, its own third-party deps, and `ecoa.config` /
-`ecoa.events`. **No module imports another feature module** — `main.py` wires them.
+Ecoa is a Windows-first desktop application, so its architecture is a local modular
+monolith rather than a web/API application. Python supports the same separation used in
+Java: packages define boundaries, `Protocol` defines ports, and dataclasses carry typed
+contracts. Use these dependency rules:
 
 ```
-ecoa/
-  __init__.py        (coordinator)
-  config.py          (coordinator, DONE)  AppConfig / AudioConfig / ModelConfig / UIConfig / HotkeyConfig
-  events.py          (coordinator, DONE)  shared dataclasses below
-  audio.py           (worker A) AudioStreamer, VoiceActivityDetector, Segmenter
-  transcriber.py     (worker B) Transcriber
-  postprocess.py     (worker B) TextCleaner
-  gui.py             (worker C) OverlayGUI (+ small helper widgets)
-  typer.py           (worker D) TextTyper
-  hotkeys.py         (worker D) HotkeyManager
-  storage.py         (worker D) HistoryStore
-  main.py            (coordinator) Orchestrator + entry point
-main.py / run.py     (coordinator) thin launcher
+domain <- application <- infrastructure
+                   ^                 ^
+                   └── presentation ┘
+                         ^
+                    composition root
 ```
+
+- `ecoa/domain/` contains deterministic business rules with no Qt, OS, network, or model
+  runtime dependencies. Transcript cleanup and vocabulary rules live here.
+- `ecoa/application/` contains use cases, inward-facing ports, and typed pipeline contracts.
+  Settings are typed here without persistence or environment access. Use cases depend on
+  domain rules and ports, never on concrete adapters.
+- `ecoa/infrastructure/` contains audio capture, speech-model, GPU, persistence, input,
+  update, AI, OS-specific adapters, and JSON/environment-backed configuration. Root-level
+  modules with the same names are temporary compatibility imports.
+- `ecoa/presentation/` and `ecoa/ui/` are presentation. They render state and translate user actions;
+  they do not own speech or persistence rules.
+- `ecoa/runtime/orchestrator.py` coordinates runtime services and worker threads through
+  application contracts and injected ports.
+- `ecoa/main.py` is the composition root: it loads configuration, constructs adapters and
+  presentation, then wires them to the runtime coordinator. `run.py` remains the thin entry point.
+- `ecoa/application/settings.py` defines configuration models; `ecoa/infrastructure/configuration.py`
+  and `ecoa/infrastructure/paths.py` implement persistence and platform-specific paths.
+- `ecoa/config.py` is a compatibility facade for older imports and its legacy load/save API.
+- `ecoa/gui.py` is a compatibility import for `ecoa/presentation/overlay.py`.
+
+Use dataclasses for data crossing a layer or thread boundary, not one DTO class per function.
+Introduce a `Protocol` when an application use case needs an external capability; put its
+implementation in infrastructure and provide it at the composition root. Keep compatibility
+imports temporarily when moving existing public module paths, and remove them only after
+callers have migrated.
+
+The runtime coordinator and composition root are separate; runtime dependencies are supplied
+through application ports where they cross persistence boundaries. Compatibility facades remain
+for older imports while callers migrate.
+Python modules use `from __future__ import annotations`.
 
 ## Threads & queues
 
@@ -33,12 +56,18 @@ main.py / run.py     (coordinator) thin launcher
 ```
 All cross-thread calls into the GUI go through Qt signals; never touch widgets off the GUI thread.
 
-## Shared types — `ecoa/events.py`
-See the file. `AudioSegment`, `TranscriptEvent`, `AppState`, `StatusEvent`.
+## Shared contracts — `ecoa/application/contracts.py`
+`AudioSegment`, `TranscriptEvent`, `AppState`, and `StatusEvent` are typed pipeline contracts.
+`ecoa/events.py` remains a compatibility import path for callers not yet migrated.
+
+## Transcript use case — `ecoa/application/process_transcript.py`
+`ProcessTranscript` applies domain text cleanup and vocabulary corrections, then invokes the
+optional final-text cleanup port. It receives data and dependencies; it does not access Qt,
+the filesystem, or the network.
 
 ## Class contracts
 
-### audio.py (worker A)
+### `ecoa/infrastructure/audio.py` (worker A)
 ```python
 class AudioStreamer:
     def __init__(self, cfg: AudioConfig, on_level: Callable[[float], None] | None = None,
@@ -72,7 +101,7 @@ class Segmenter(threading.Thread):
     # When out queue is full: drop pending PARTIALS first, never finals.
 ```
 
-### transcriber.py / postprocess.py (worker B)
+### `ecoa/infrastructure/transcriber.py` / `ecoa/domain/text_cleaner.py` (worker B)
 ```python
 class Transcriber:
     def __init__(self, cfg: ModelConfig, on_status: Callable[[StatusEvent], None] | None = None): ...
@@ -117,7 +146,7 @@ class OverlayGUI(QWidget):
     # Keep at most cfg.max_lines of text; auto-scroll. Pulsing red dot while listening.
 ```
 
-### typer.py / hotkeys.py / storage.py (worker D)
+### `ecoa/infrastructure/typer.py` / `hotkeys.py` / `storage.py` (worker D)
 ```python
 class TextTyper:
     def __init__(self, method: str = "paste"): ...   # "paste" | "type"

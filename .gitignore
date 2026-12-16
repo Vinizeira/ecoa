@@ -11,9 +11,8 @@ build/
 .orca/
 .claude/
 
-# Design working copies (renders and the current .figcraft are versioned)
-design/WhisperFlow.figcraft
-design/Recovery/
+# Design, brand and marketing working files stay local (never published)
+design/
 
 # OS / editors
 .DS_Store

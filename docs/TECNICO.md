@@ -76,16 +76,23 @@ Princípios:
 | `run.py` | Launcher fino: chama `ecoa.main.main()`. |
 | `requirements.txt` | Dependências Python. |
 | `INTERFACES.md` | Contrato entre módulos (fonte da verdade da arquitetura). |
-| `ecoa/config.py` | Dataclasses `AudioConfig`, `ModelConfig`, `UIConfig`, `HotkeyConfig`, `AppConfig`; leitura de `config.json` e overrides `ECOA_*`. |
-| `ecoa/events.py` | Tipos compartilhados: `AudioSegment`, `TranscriptEvent`, `StatusEvent`, `AppState`. |
-| `ecoa/audio.py` | `AudioStreamer` (captura + watchdog), `VoiceActivityDetector` (webrtcvad / energia), `Segmenter` (máquina de estados). |
-| `ecoa/transcriber.py` | `Transcriber`: carga do modelo, escolha de device, fallback CUDA→CPU, warmup, parciais/finais, guardas contra alucinação. |
-| `ecoa/postprocess.py` | `TextCleaner`: fillers, repetições, dedup de overlap, pontuação e capitalização (só `re`). |
-| `ecoa/gui.py` | `OverlayGUI`: overlay, pílula de estado, medidor de nível, toasts, tray e menu de contexto. |
-| `ecoa/typer.py` | `TextTyper`: injeção de texto por colar (clipboard) ou por teclas, em thread própria. |
-| `ecoa/hotkeys.py` | `HotkeyManager`: atalhos globais e push-to-talk (press/release) via pynput. |
-| `ecoa/storage.py` | `HistoryStore`: histórico em SQLite (WAL, FTS5 quando disponível), busca e exportação JSON. |
-| `ecoa/main.py` | `Orchestrator`, `QtBridge`, CLI (`_parse_args`) e ponto de entrada. |
+| `ecoa/domain/` | Regras puras de texto e vocabulário, sem dependências de UI ou sistema operacional. |
+| `ecoa/application/` | Contratos do pipeline, portas e caso de uso de processamento de transcrição. |
+| `ecoa/infrastructure/windows/window_title.py` | Adaptador Windows para obter o título da janela em foco. |
+| `ecoa/application/settings.py` | Dataclasses de configuração tipadas, sem I/O. |
+| `ecoa/infrastructure/configuration.py` | Leitura/gravação de `config.json`, migração de valores antigos e overrides `ECOA_*`/`WF_*`. |
+| `ecoa/infrastructure/paths.py` | Localização de `~/.ecoa` com suporte a `ECOA_HOME`/`WF_HOME`. |
+| `ecoa/config.py` | Facade de compatibilidade para imports e métodos `load`/`save` antigos. |
+| `ecoa/application/contracts.py` | Tipos compartilhados: `AudioSegment`, `TranscriptEvent`, `StatusEvent`, `AppState`; `ecoa/events.py` mantém compatibilidade. |
+| `ecoa/infrastructure/audio.py` | `AudioStreamer` (captura + watchdog), `VoiceActivityDetector` (webrtcvad / energia), `Segmenter` (máquina de estados). |
+| `ecoa/infrastructure/transcriber.py` | `Transcriber`: carga do modelo, escolha de device, fallback CUDA→CPU, warmup, parciais/finais, guardas contra alucinação. |
+| `ecoa/domain/text_cleaner.py` | `TextCleaner`: fillers, repetições, dedup de overlap, pontuação e capitalização (só `re`). |
+| `ecoa/presentation/overlay.py` | `OverlayGUI`: overlay, pílula de estado, medidor de nível, toasts, tray e menu de contexto. |
+| `ecoa/infrastructure/typer.py` | `TextTyper`: injeção de texto por colar (clipboard) ou por teclas, em thread própria. |
+| `ecoa/infrastructure/hotkeys.py` | `HotkeyManager`: atalhos globais e push-to-talk (press/release) via pynput. |
+| `ecoa/infrastructure/storage.py` | `HistoryStore`: histórico em SQLite (WAL, FTS5 quando disponível), busca e exportação JSON. |
+| `ecoa/runtime/orchestrator.py` | `Orchestrator`, `QtBridge` e coordenação das threads do pipeline. |
+| `ecoa/main.py` | Composition root, CLI (`_parse_args`) e ponto de entrada desktop. |
 
 ---
 
@@ -415,9 +422,6 @@ Exemplo de leitura: uma frase de 4 s em CPU com `small` int8 ≈ 700 ms (endpoin
 - Suporte a atalhos globais em Wayland (via portal `GlobalShortcuts` ou integração com o compositor).
 - Validação e empacotamento para macOS; instalador/executável para Windows.
 
-**Publicação de releases (repositório público `ecoa-releases`)**
+**Publicação de releases**
 
-O código-fonte fica no repositório privado `Vinizeira/ecoa`; os instaladores e as notas ficam no repositório público `Vinizeira/ecoa-releases`, que é de onde o instalador é baixado e de onde o atualizador do app lê a última versão. Duas formas de publicar lá:
-
-- **Automática:** o workflow `release.yml` (ao enviar a tag `v*`) também cria a release no repositório público se existir o secret `ECOA_RELEASES_TOKEN` (token fine-grained com **Contents: read/write** apenas em `Vinizeira/ecoa-releases`). Sem o secret, esse passo é ignorado.
-- **Manual:** com o `gh` logado, rode `packaging\publish_public_release.ps1 -Tag v0.1.5`. Ele baixa o instalador da release privada, confere o sha256 e cria a release pública.
+O código-fonte e os instaladores ficam no repositório público `Vinizeira/ecoa` (GPL v3). Ao enviar uma tag `v*`, o workflow `release.yml` gera o instalador e cria a release com ele; o atualizador do app lê `releases/latest` desse mesmo repositório.
