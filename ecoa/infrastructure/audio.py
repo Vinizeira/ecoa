@@ -583,7 +583,7 @@ class Segmenter(threading.Thread):
 def _self_test() -> None:
     """Synthetic end-to-end check of VAD + Segmenter (no audio hardware required)."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    cfg = AudioConfig(vad_backend="energy")
+    cfg = AudioConfig(vad_backend="energy", silence_to_end_ms=500)
     sr, fs = cfg.sample_rate, frame_samples(cfg)
     rng = np.random.default_rng(0)
 
@@ -639,7 +639,8 @@ def _self_test() -> None:
     assert list(by_utt) == sorted(by_utt), "ids must be monotonic"
 
     # --- forced cut at max_segment_s with overlap
-    cfg2 = AudioConfig(vad_backend="energy", max_segment_s=2.0, overlap_s=0.5, partial_interval_s=10)
+    cfg2 = AudioConfig(vad_backend="energy", silence_to_end_ms=500, max_segment_s=2.0,
+                       overlap_s=0.5, partial_interval_s=10)
     out2: queue.Queue = queue.Queue()
     seg2 = Segmenter(cfg2, queue.Queue(), out2, VoiceActivityDetector(cfg2))
     long_sig = np.concatenate([noise(0.5), tone(4.5), noise(1.5)])

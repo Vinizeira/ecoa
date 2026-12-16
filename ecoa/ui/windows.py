@@ -31,6 +31,7 @@ from .history import HistoryList, SmoothScrollArea  # noqa: F401  (SmoothScrollA
 from .mascot import MascotView
 from .settings_dialog import (  # noqa: F401  (re-exported for callers of the old module)
     ACCENT_SWATCHES,
+    ISLAND_POSITIONS,
     SettingsDialog,
 )
 from .theme import current_theme
@@ -95,8 +96,21 @@ def clamp_island_width(width: int) -> int:
 
 
 def island_origin(area: "QRect", width: int, margin: int = 8) -> "QPoint":
-    """Top-left of a ``width``-wide island: horizontally centred at the top of ``area``."""
+    """Top-left of a horizontal island at the selected screen edge."""
     return QPoint(area.left() + (area.width() - width) // 2, area.top() + margin)
+
+
+def island_position_origin(area: "QRect", width: int, height: int,
+                           position: str, margin: int = 8) -> "QPoint":
+    """Place the island centered along its selected screen edge."""
+    if position == "bottom":
+        return QPoint(area.left() + (area.width() - width) // 2,
+                      area.bottom() - height + 1 - margin)
+    if position == "left":
+        return QPoint(area.left() + margin, area.top() + (area.height() - height) // 2)
+    if position == "right":
+        return QPoint(area.right() - width + 1 - margin, area.top() + (area.height() - height) // 2)
+    return island_origin(area, width, margin)
 
 
 class _IslandGrip(QWidget):
@@ -180,7 +194,7 @@ def screen_for(point: "QPoint", name: str = "") -> Any:
 
 # =========================================================================== FocusPill
 class FocusPill(QWidget):
-    """Island pill for Focus mode (never takes focus; fixed top-centre, free width persisted)."""
+    """Island pill for Focus mode (never takes focus; edge position and width persisted)."""
 
     requestToggleListen = pyqtSignal()
     requestDock = pyqtSignal()
@@ -197,6 +211,9 @@ class FocusPill(QWidget):
         self._has_text = False
         self._state = "loading"
         self.glass_width = ISLAND_DEFAULT_W
+        position = str(self._settings.value("island/position", "top") or "top")
+        self._position = position if position in {key for key, _ in ISLAND_POSITIONS} else "top"
+        self._vertical = False
         self.setObjectName("FocusPill")
         self.setWindowTitle("Ecoa")
         self.setWindowFlags(
@@ -215,6 +232,7 @@ class FocusPill(QWidget):
         outer.addWidget(self.panel)
 
         row = QHBoxLayout(self.panel)
+        self._row = row
         row.setContentsMargins(SHADOW + 14, SHADOW + 6, SHADOW + 8, SHADOW + 6 + 2)
         row.setSpacing(8)
         self.dot = StatusDot(self.panel, diameter=8)
@@ -258,6 +276,7 @@ class FocusPill(QWidget):
         except (TypeError, ValueError):
             saved = ISLAND_DEFAULT_W
         self.set_island_width(saved, save=False)
+        self.set_position(self._position, save=False)
 
     # ------------------------------------------------------------------ API
     def set_listening(self, listening: bool) -> None:
@@ -272,7 +291,7 @@ class FocusPill(QWidget):
     def _sync_text(self) -> None:
         show = self._has_text and self._state not in ("loading", "error")
         self.sentence.setVisible(show)
-        self.hint.setVisible(not show)
+        self.hint.setVisible(not show and not self._vertical)
 
     def apply_state(self, key: str, *, label: str = "", model_ready: bool = True,
                     progress: float | None = None) -> None:
@@ -295,21 +314,52 @@ class FocusPill(QWidget):
         if save:
             self._settings.setValue("island/width", self.glass_width)
         self.state_label.setVisible(self.glass_width >= ISLAND_FULL_W)
-        self.setFixedWidth(self.glass_width + 2 * SHADOW)
+        self.setFixedWidth(self._window_width())
         for grip, x in zip(self._grips, (SHADOW, self.width() - SHADOW - ISLAND_GRIP_W)):
             grip.setGeometry(x, self.PEEK + SHADOW, ISLAND_GRIP_W, self.HEIGHT)
+            grip.setVisible(not self._vertical)
             grip.raise_()
+        if self._vertical:
+            self.setFixedHeight(max(280, self.PEEK + self._row.sizeHint().height() + 2 * SHADOW + 2))
+        else:
+            self.setFixedHeight(self.PEEK + self.HEIGHT + 2 * SHADOW + 2)
         self.place()
+
+    def _window_width(self) -> int:
+        return 112 if self._vertical else self.glass_width + 2 * SHADOW
+
+    def _apply_position_layout(self) -> None:
+        self._vertical = self._position in ("left", "right")
+        if self._vertical:
+            self._row.setDirection(QVBoxLayout.Direction.TopToBottom)
+            self._row.setContentsMargins(10, 6, 10, 6)
+            self.state_label.setVisible(True)
+        else:
+            self._row.setDirection(QVBoxLayout.Direction.LeftToRight)
+            self._row.setContentsMargins(SHADOW + 14, SHADOW + 6, SHADOW + 8, SHADOW + 8)
+            self.state_label.setVisible(self.glass_width >= ISLAND_FULL_W)
+        self._sync_text()
+
+    def set_position(self, position: str, save: bool = True) -> None:
+        """Set the pill's screen edge, using a vertical layout on the sides."""
+        if position not in {key for key, _ in ISLAND_POSITIONS}:
+            position = "top"
+        self._position = position
+        self._apply_position_layout()
+        if save:
+            self._settings.setValue("island/position", position)
+        self.set_island_width(self.glass_width, save=False)
 
     def reset_island_width(self) -> None:
         self._settings.remove("island/width")
         self.set_island_width(ISLAND_DEFAULT_W, save=False)
 
     def place(self) -> None:
-        """Move to the top centre of the screen under the mouse pointer."""
+        """Move to the selected edge of the screen under the mouse pointer."""
         screen = screen_for(QCursor.pos())
         if screen is not None:
-            self.move(island_origin(screen.availableGeometry(), self.width()))
+            self.move(island_position_origin(screen.availableGeometry(), self.width(), self.height(),
+                                              self._position))
 
     @guarded
     def mouseDoubleClickEvent(self, event: Any) -> None:  # noqa: N802

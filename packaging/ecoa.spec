@@ -15,8 +15,8 @@ from PyInstaller.utils.win32.versioninfo import (
 )
 
 ROOT = Path(SPECPATH).resolve().parent                    # repo root (SPECPATH = this folder)
-VERSION = (0, 1, 7, 0)
-VERSION_STR = "0.1.7"
+VERSION = (0, 1, 8, 0)
+VERSION_STR = "0.1.8"
 
 # ---------------------------------------------------------------- version resource
 version_info = VSVersionInfo(
