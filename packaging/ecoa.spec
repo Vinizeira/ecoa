@@ -51,6 +51,7 @@ binaries = []
 binaries += collect_dynamic_libs("ctranslate2")          # ctranslate2.dll, libiomp5md.dll, ...
 binaries += collect_dynamic_libs("onnxruntime")
 binaries += collect_dynamic_libs("_sounddevice_data")
+binaries += collect_dynamic_libs("sherpa_onnx")          # sherpa_onnx/lib: _sherpa_onnx.pyd + DLLs
 
 hiddenimports = [
     "PyQt6.QtSvg",
@@ -60,6 +61,9 @@ hiddenimports = [
     "pyperclip",
 ]
 hiddenimports += collect_submodules("ecoa")              # lazily imported (ecoa.ui, ...)
+hiddenimports += collect_submodules("sherpa_onnx")       # Parakeet / Nemotron / SenseVoice backend
+hiddenimports += ["anthropic"]                           # "Limpeza com IA" (imported lazily)
+hiddenimports += collect_submodules("keyring.backends")  # API key in Windows Credential Manager
 
 # Qt plugins (platforms/windows, styles, imageformats, iconengines for SVG) are collected by
 # PyInstaller's PyQt6 hook once QtSvg/QtNetwork are imported.

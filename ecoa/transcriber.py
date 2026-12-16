@@ -10,8 +10,16 @@ Responsibilities:
   fallback is applied both in :meth:`Transcriber.load` and around inference;
 * run partial (fast, greedy) and final (beam search, internal VAD) passes;
 * guard against Whisper's classic hallucinations on silence/noise;
-* detect the spoken language once, then lock it so later windows do not flip
-  between languages on short or ambiguous audio.
+* run any catalogue model (:mod:`ecoa.model_catalog`): faster-whisper models directly,
+  sherpa-onnx ones (Parakeet / Nemotron / SenseVoice) through :class:`ecoa.sherpa_backend.SherpaModel`,
+  which mimics ``WhisperModel.transcribe``;
+* automatic language detection restricted to ``cfg.auto_languages`` (en/pt/es by default):
+  Whisper decodes with its own detection first; when the detected language is outside the
+  allowed set (e.g. Galician for Portuguese), the best *allowed* language from
+  ``info.all_language_probs`` is chosen (:func:`choose_language`, with a bias towards the
+  previous utterance's language) and the audio is decoded again with it. Partials reuse the
+  last chosen language. With an empty set the old behaviour applies (detect once, then lock);
+* custom vocabulary / project hints go into the initial prompt and Whisper ``hotwords``.
 
 The faster-whisper import is guarded so this module can be imported (and
 byte-compiled) on machines where the dependency is missing; :meth:`load` then
@@ -37,7 +45,7 @@ from typing import Any
 
 import numpy as np
 
-from ecoa import gpu_setup
+from ecoa import gpu_setup, model_catalog
 from ecoa.config import ModelConfig
 from ecoa.events import AppState, AudioSegment, StatusEvent, TranscriptEvent
 
@@ -141,6 +149,24 @@ _CUDA_COMPUTE = ("float16", "int8_float16", "int8", "float32", "bfloat16", "int8
 _CPU_COMPUTE = ("int8", "int8_float32", "float32", "int16")
 
 
+def choose_language(probs: list[tuple[str, float]] | None, allowed: list[str] | tuple[str, ...],
+                    previous: str | None = None, sticky: float = 1.3) -> str | None:
+    """Most probable language among ``allowed`` (``previous`` gets a ``sticky`` boost).
+
+    ``probs`` is Whisper's ``all_language_probs`` ([(code, p), ...]). Returns ``previous`` (or
+    the first allowed language) when none of the allowed languages appears in ``probs``.
+    """
+    allowed = [a for a in allowed if a]
+    if not allowed:
+        return None
+    scores = {lang: float(p) for lang, p in (probs or []) if lang in allowed}
+    if not scores:
+        return previous if previous in allowed else allowed[0]
+    if previous in scores:
+        scores[previous] *= sticky
+    return max(scores.items(), key=lambda kv: kv[1])[0]
+
+
 def _normalize_phrase(text: str) -> str:
     return " ".join(_PHANTOM_NORM_RE.sub("", text.lower()).split())
 
@@ -180,6 +206,12 @@ class Transcriber:
         # Language handling: a configured language is locked from the start.
         self._language: str | None = cfg.language or None
         self._language_locked: bool = self._language is not None
+        #: catalogue entry (None for ids unknown to the catalogue, e.g. "distil-large-v3")
+        self.spec = model_catalog.find_spec(cfg.model_size)
+        #: last language chosen by restricted auto-detection (partials reuse it)
+        self._auto_language: str | None = None
+        #: vocabulary phrases / project name hinted to the model (set by the orchestrator)
+        self.hint_terms: list[str] = []
 
     # ------------------------------------------------------------------ properties
     @property
@@ -209,11 +241,21 @@ class Transcriber:
         """Short chip text, e.g. ``"small · cuda"``."""
         return f"{self.cfg.model_size} · {self._device or '?'}"
 
+    @property
+    def backend(self) -> str:
+        return self.spec.backend if self.spec is not None else "whisper"
+
+    @property
+    def _restricted_auto(self) -> bool:
+        """Auto-detect among cfg.auto_languages (instead of detect-once-and-lock)."""
+        return bool(self.cfg.auto_languages) and self.backend == "whisper"
+
     def set_language(self, language: str | None) -> None:
         """Change the language without reloading the model (``None`` = auto-detect)."""
         self.cfg.language = language or None
         self._language = self.cfg.language
         self._language_locked = self._language is not None
+        self._auto_language = None
 
     def unload(self) -> None:
         """Free the model (waits for an inference in flight). Safe to call twice."""
@@ -242,6 +284,8 @@ class Transcriber:
     def _resolve_device(self) -> tuple[str, str]:
         """Pick (device, compute_type) from the config and the hardware."""
         want = (self.cfg.device or "auto").lower()
+        if self.backend == "sherpa":
+            return "cpu", "int8"          # the sherpa-onnx wheel is CPU-only
         device = want
         if want == "auto":
             device = "cpu"
@@ -278,8 +322,33 @@ class Transcriber:
                 return ct
         return "int8"
 
+    def _ensure_files(self) -> str | None:
+        """Local folder of the catalogue model, downloading it (verified, resumable) if needed."""
+        spec = self.spec
+        if spec is None:
+            return None
+        path = model_catalog.installed_path(spec)
+        if path is not None:
+            return str(path)
+        from ecoa.model_download import download_model
+        logger.info("model %s not installed; downloading %s", spec.id, spec.size_label)
+        cb = self.progress_cb
+        self.downloading = True
+        try:
+            return str(download_model(spec, (lambda f, _m: cb(f)) if cb else None))
+        finally:
+            self.downloading = False
+
     def _create_model(self, device: str, compute_type: str) -> Any:
+        if self.backend == "sherpa":
+            from ecoa.sherpa_backend import SherpaModel
+            assert self.spec is not None
+            return SherpaModel(Path(self._ensure_files() or ""), self.spec.kind, self.spec.id)
         assert WhisperModel is not None
+        local = self._ensure_files()
+        if local:
+            return WhisperModel(local, device=device, compute_type=compute_type,
+                                cpu_threads=max(0, int(self.cfg.cpu_threads or 0)))
         # Cached models load straight from disk: asking the Hugging Face hub first costs
         # network round-trips on *every* load and model switch. Uncached ones are downloaded
         # with a progress callback so the UI can show a real percentage.
@@ -341,7 +410,13 @@ class Transcriber:
             RuntimeError: faster-whisper is missing, or the model cannot be
                 loaded even on CPU.
         """
-        if WhisperModel is None:
+        if self.backend == "sherpa":
+            from ecoa import sherpa_backend
+            if not sherpa_backend.available():
+                msg = f"sherpa-onnx is not installed: {sherpa_backend.SHERPA_IMPORT_ERROR}"
+                self._emit(AppState.ERROR, "sherpa-onnx missing", msg)
+                raise RuntimeError(msg)
+        elif WhisperModel is None:
             msg = ("faster-whisper is not installed (or failed to import: "
                    f"{_FW_IMPORT_ERROR}). Install it with: pip install faster-whisper")
             self._emit(AppState.ERROR, "faster-whisper missing", msg)
@@ -350,7 +425,7 @@ class Transcriber:
         device, compute = self._resolve_device()
         self._emit(AppState.LOADING, f"Loading model '{self.cfg.model_size}'…",
                    f"{self.cfg.model_size} · {compute} · {device}")
-        logger.info("Loading faster-whisper model=%s device=%s compute=%s",
+        logger.info("Loading %s model=%s device=%s compute=%s", self.backend,
                     self.cfg.model_size, device, compute)
         t0 = time.perf_counter()
         with self._lock:
@@ -413,7 +488,7 @@ class Transcriber:
         try:
             with self._lock:
                 self._run_locked(silence, {
-                    "language": self._language or "en",  # skip language detection
+                    "language": self._language or self._auto_language or "en",  # skip detection
                     "beam_size": 1,
                     "without_timestamps": True,
                     "vad_filter": False,
@@ -431,7 +506,11 @@ class Transcriber:
         a word boundary from its *end*, since the most recent words are the
         most useful context for continuity.
         """
-        vocab = (self.cfg.initial_prompt or "").strip()[:MAX_PROMPT_CHARS]
+        base = (self.cfg.initial_prompt or "").strip()
+        terms = ", ".join(t for t in self.hint_terms if t.lower() not in base.lower())
+        vocab = " ".join(x for x in (base, (terms + ".") if terms else "") if x)
+        if len(vocab) > MAX_PROMPT_CHARS:      # keep whole terms
+            vocab = vocab[:MAX_PROMPT_CHARS].rsplit(",", 1)[0].rstrip(" ,.") + "."
         tail = " ".join((tail or "").split())
         room = MAX_PROMPT_CHARS - len(vocab) - (1 if vocab else 0)
         if tail and room > 0:
@@ -489,6 +568,15 @@ class Transcriber:
         try:
             with self._lock:
                 segments, info = self._run_locked(audio, kwargs)
+                if self._restricted_auto and not self._language_locked and kwargs.get("language") is None:
+                    chosen = choose_language(getattr(info, "all_language_probs", None),
+                                             self.cfg.auto_languages, self._auto_language)
+                    detected = getattr(info, "language", None)
+                    if chosen and chosen != detected:
+                        logger.debug("language %s not allowed/likely; re-decoding as %s", detected, chosen)
+                        segments, info = self._run_locked(audio, dict(kwargs, language=chosen))
+                    if chosen and (seg.is_final or self._auto_language is None):
+                        self._auto_language = chosen
         except RuntimeError as exc:
             if "load()" in str(exc):
                 raise
@@ -501,7 +589,8 @@ class Transcriber:
         self._maybe_lock_language(seg, info, audio_s)
 
         event.text = text
-        event.language = self._language if self._language_locked else getattr(info, "language", None)
+        event.language = (self._language if self._language_locked
+                          else getattr(info, "language", None) or self._auto_language)
         event.latency_ms = inference_s * 1000.0
         event.rtf = inference_s / audio_s if audio_s > 0 else 0.0
         logger.debug("utt=%d final=%s audio=%.2fs infer=%.0fms rtf=%.2f lang=%s text=%r",
@@ -525,8 +614,14 @@ class Transcriber:
         compression/log-prob checks fail, and optional Silero VAD to trim
         leading/trailing noise.
         """
+        if self._language_locked:
+            language = self._language
+        elif self._restricted_auto and not is_final:
+            language = self._auto_language       # partials: reuse the last decided language
+        else:
+            language = None                      # finals: detect, then restrict (transcribe())
         opts: dict[str, Any] = {
-            "language": self._language if self._language_locked else None,
+            "language": language,
             "task": "transcribe",
             "without_timestamps": True,
             "condition_on_previous_text": False,
@@ -534,6 +629,8 @@ class Transcriber:
             "log_prob_threshold": AVG_LOGPROB_MIN,
             "no_speech_threshold": NO_SPEECH_PROB_MAX,
         }
+        if self.hint_terms and self.backend == "whisper":
+            opts["hotwords"] = ", ".join(self.hint_terms)[:MAX_PROMPT_CHARS]
         if is_final:
             opts.update(
                 beam_size=max(1, int(self.cfg.final_beam_size)),
@@ -584,7 +681,8 @@ class Transcriber:
 
     def _maybe_lock_language(self, seg: AudioSegment, info: Any, audio_s: float) -> None:
         """Lock the language after the first confident detection on a final."""
-        if self._language_locked or not seg.is_final or audio_s < LANG_DETECT_MIN_AUDIO_S:
+        if (self._language_locked or self._restricted_auto or self.backend == "sherpa" or not seg.is_final
+                or audio_s < LANG_DETECT_MIN_AUDIO_S):
             return
         lang = getattr(info, "language", None)
         prob = float(getattr(info, "language_probability", 0.0) or 0.0)
