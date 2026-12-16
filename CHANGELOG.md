@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+### Fixed
+- One-click back-to-pill button restored in the docked header.
+
 ## 0.1.2
 
 ### Improved
