@@ -283,7 +283,6 @@ class Orchestrator:
                     cand.unload()
                     return
                 cand.set_language(self.cfg.model.language)   # may have changed while loading
-                cand.warmup()
             except Exception as exc:
                 done.set()
                 if generation != self._model_generation:
@@ -315,6 +314,10 @@ class Orchestrator:
             self._emit_status(self._idle_state(), "Pronto", detail=self._hotkey_hint())
             self.bridge.toast.emit(f"Modelo {size} pronto" if was_active else
                                    f"Pronto para falar — {self._hotkey_hint()}", "info")
+            # Warm-up is no longer part of the "model ready" barrier. It may
+            # cost a few seconds on CPU, but it must not keep both dictation
+            # modes stuck in Loading and it is safe to run after the swap.
+            threading.Thread(target=cand.warmup, name="model-warmup", daemon=True).start()
             self._maybe_hint_gpu()
             if self._listen_after_load:
                 self._listen_after_load = False
@@ -440,6 +443,8 @@ class Orchestrator:
     def toggle_mode(self) -> None:
         with self._lock:
             self.mode = MODES[(MODES.index(self.mode) + 1) % len(MODES)]
+        if self.mode == "typing":
+            self.typer.reset_spacing()
         self.bridge.mode.emit(self.mode)
         self.bridge.toast.emit(f"Modo: {'DIGITAÇÃO' if self.mode == 'typing' else 'OVERLAY'}", "info")
 
@@ -608,10 +613,12 @@ class Orchestrator:
 
     def _inference_loop(self) -> None:
         while not self._stop.is_set():
+            # Do not pop a final (or partial) before a model is ready. Otherwise
+            # the segment is lost while the loader/download is still running.
+            if not self._ready.wait(timeout=0.1):
+                continue
             seg = self._next_segment()
             if seg is None:
-                continue
-            if not self._ready.wait(timeout=0.1):
                 continue
             if not seg.is_final and not self._partials_enabled:
                 continue
@@ -645,19 +652,14 @@ class Orchestrator:
             self._emit_status(back, "Ouvindo" if back == AppState.LISTENING else "Pronto")
         if not ev.text:
             if seg.is_final:      # clear the grey partial preview
-                if seg.utterance_id in self._live_typing_utterances or self.mode == "typing":
+                if self.mode == "typing":
                     self.typer.finalize_partial(seg.utterance_id, "")
-                self._live_typing_utterances.discard(seg.utterance_id)
                 self.bridge.transcript.emit(ev)
             return
 
         if seg.is_final:
-            if seg.utterance_id in self._live_typing_utterances or self.mode == "typing":
+            if self.mode == "typing":
                 self.typer.finalize_partial(seg.utterance_id, ev.text)
-            self._live_typing_utterances.discard(seg.utterance_id)
-        elif self.mode == "typing":
-            self._live_typing_utterances.add(seg.utterance_id)
-            self.typer.update_partial(seg.utterance_id, ev.text)
         self.bridge.transcript.emit(ev)
         if not seg.is_final:
             return
@@ -817,7 +819,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--setup-gpu", action="store_true",
                    help="download the NVIDIA CUDA libraries (cuBLAS/cuDNN) for GPU acceleration and exit")
     p.add_argument("--dry-run", action="store_true",
-                   help="with --setup-gpu: only resolve the download URLs and sizes")
+                   help="with --setup-gpu: estimate selected DLL downloads without downloading them")
     p.add_argument("--list-devices", action="store_true", help="list microphones and exit")
     p.add_argument("--save-config", action="store_true", help="write effective config and exit")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -836,7 +838,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.setup_gpu:                      # run by the installer; own process, own dialog
         if args.dry_run:
             for w in gpu_setup.download_cuda(dry_run=True):
-                msg = f"{w.name} {w.version}  {w.size / 1e6:.0f} MB  sha256={w.sha256}  {w.url}"
+                msg = (f"{w.name} {w.version}  {w.selected_size / 1e6:.0f} MB selected / "
+                       f"{w.size / 1e6:.0f} MB wheel  sha256={w.sha256}  {w.url}")
                 log.info("dry-run: %s", msg)
                 print(msg)
             return 0

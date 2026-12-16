@@ -18,7 +18,7 @@ import logging
 import threading
 from typing import Any
 
-from ecoa import ai_cleanup, model_catalog
+from ecoa import ai_cleanup, gpu_setup, model_catalog
 from ecoa.model_catalog import ModelSpec
 
 from .ui_components import QT_AVAILABLE, IconButton, guarded, require_qt
@@ -106,6 +106,11 @@ def _select(combo: "QComboBox", value: Any) -> None:
         if combo.itemData(i) == value:
             combo.setCurrentIndex(i)
             return
+
+
+def _size_label(size_bytes: int) -> str:
+    mb = size_bytes / 1e6
+    return f"{mb / 1000:.1f} GB".replace(".", ",") if mb >= 1000 else f"{mb:.0f} MB"
 
 
 # =========================================================================== downloads
@@ -221,6 +226,7 @@ class ModelsPage(QWidget):
         super().__init__()
         self.setObjectName("SettingsPage")
         self._downloads = downloads
+        self._use_gpu = bool(values.get("use_gpu", True))
         self._active = active_model or str(values.get("model_size") or "")
         sel = model_catalog.find_spec(values.get("model_size"))
         # ids unknown to the catalogue (e.g. "distil-large-v3" set by hand) are kept as they are
@@ -235,7 +241,11 @@ class ModelsPage(QWidget):
         self.active_label.setWordWrap(True)
         lay.addWidget(self.active_label)
         intro = _role(QLabel("Tudo roda no seu computador: o áudio nunca sai dele. Baixe um modelo "
-                             "e clique em “Usar este”; a troca acontece em segundo plano."),
+                             "e clique em “Usar este”; a troca acontece em segundo plano. A "
+                             f"aceleração NVIDIA acrescenta {gpu_setup.CUDA_DOWNLOAD_ESTIMATE_LABEL} "
+                             "aos modelos Whisper "
+                             "quando ainda não está instalada. Para baixar menos sem GPU, o "
+                             "Parakeet TDT v3 (~670 MB) é uma opção para pt/en/es."),
                       "description")
         intro.setWordWrap(True)
         lay.addWidget(intro)
@@ -265,6 +275,8 @@ class ModelsPage(QWidget):
     def refresh(self, rescan: bool = False) -> None:
         if rescan:
             self._installed = {s.id: model_catalog.is_installed(s) for s in model_catalog.visible_models()}
+        cuda_pending = (self._use_gpu and gpu_setup.has_nvidia_gpu()
+                        and not gpu_setup.cuda_installed())
         active = model_catalog.find_spec(self._active)
         chosen = model_catalog.find_spec(self._selected)
         self.active_label.setText(f"Modelo ativo: {active.name if active else self._active or '—'}"
@@ -296,13 +308,27 @@ class ModelsPage(QWidget):
                 card.btn_main.setEnabled(mid != self._selected)
             else:
                 err = self._errors.get(mid, "")
-                card.status.setText(f"Falhou: {err}" if err else "Não baixado")
-                card.btn_main.setText(f"Baixar ({card.spec.size_label})")
+                extra_cuda = cuda_pending and card.spec.backend == "whisper"
+                if err:
+                    card.status.setText(f"Falhou: {err}")
+                elif extra_cuda:
+                    card.status.setText(
+                        f"Modelo {card.spec.size_label} + CUDA {gpu_setup.CUDA_DOWNLOAD_ESTIMATE_LABEL}")
+                else:
+                    card.status.setText("Não baixado")
+                total_size = card.spec.size_bytes + (
+                    gpu_setup.CUDA_DOWNLOAD_ESTIMATE_BYTES if extra_cuda else 0)
+                card.btn_main.setText(f"Baixar (~{_size_label(total_size)} total)")
                 card.btn_main.setProperty("variant", "primary")
                 card.btn_main.setEnabled(self._downloads is not None)
             if running or not installed:
                 card.btn_main.setEnabled(self._downloads is not None)
             _repolish(card.btn_main)
+
+    @guarded
+    def set_use_gpu(self, enabled: bool) -> None:
+        self._use_gpu = enabled
+        self.refresh()
 
     def select(self, spec: ModelSpec) -> None:
         if self._installed.get(spec.id):

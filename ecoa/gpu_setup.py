@@ -1,10 +1,10 @@
 """
 On-demand NVIDIA acceleration for Ecoa.
 
-The installer ships without the CUDA runtime (cuBLAS + cuDNN are ~1 GB). When the
-user has an NVIDIA GPU and opts in, the libraries are fetched here, straight from
-the official ``nvidia-cublas-cu12`` / ``nvidia-cudnn-cu12`` wheels on PyPI, and only
-their ``nvidia/*/bin/*.dll`` files are extracted into :func:`cuda_dir`.
+The installer ships without the CUDA runtime (the cuBLAS + cuDNN wheels total ~1.2 GB).
+When the user has an NVIDIA GPU and opts in, only the three required DLLs are fetched
+from the official ``nvidia-cublas-cu12`` / ``nvidia-cudnn-cu12`` wheels on PyPI and
+extracted into :func:`cuda_dir`.
 ``transcriber._register_cuda_dlls`` adds that folder to the DLL search path, so
 CTranslate2 finds the libraries without any system-wide CUDA install.
 
@@ -13,7 +13,10 @@ transcriber and must stay cheap. Qt is only imported inside :func:`run_gui`.
 """
 from __future__ import annotations
 
+import base64
+import csv
 import hashlib
+import io
 import json
 import logging
 import os
@@ -25,7 +28,7 @@ import tempfile
 import urllib.request
 import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 log = logging.getLogger("ecoa.gpu")
@@ -37,19 +40,33 @@ REQUIRED_WHEELS: tuple[tuple[str, int], ...] = (
 )
 PYPI_JSON = "https://pypi.org/pypi/{name}/json"
 #: Only these members of a wheel are extracted: nvidia/<lib>/bin/<file>.dll
-_DLL_MEMBER = re.compile(r"^nvidia/[^/]+/bin/[^/]+\.dll$", re.IGNORECASE)
 _MARKER = ".complete"          # written last, so a half-finished download is never "installed"
 _KEY_DLL = "cublas64_12.dll"
 _CHUNK = 1 << 20
+_RANGE_BLOCK = 4 << 20
 _TIMEOUT = 30                  # seconds, per network operation
 _USER_AGENT = "Ecoa-gpu-setup"
+# Rounded estimate for the three compressed DLLs plus HTTP range overhead.
+CUDA_DOWNLOAD_ESTIMATE_BYTES = 570_000_000
+CUDA_DOWNLOAD_ESTIMATE_LABEL = f"~{CUDA_DOWNLOAD_ESTIMATE_BYTES / 1e6:.0f} MB"
 
+_REQUIRED_DLLS = {
+    "nvidia-cublas-cu12": (
+        "nvidia/cublas/bin/cublas64_12.dll",
+        "nvidia/cublas/bin/cublasLt64_12.dll",
+    ),
+    "nvidia-cudnn-cu12": ("nvidia/cudnn/bin/cudnn64_9.dll",),
+}
 #: progress_cb(fraction 0..1, human readable message)
 ProgressCb = Callable[[float, str], None]
 
 
 class GpuSetupError(RuntimeError):
     """Download / verification / extraction failed (message is safe to show the user)."""
+
+
+class _RangeUnsupported(GpuSetupError):
+    """The host ignored or rejected HTTP Range requests."""
 
 
 @dataclass(frozen=True)
@@ -59,6 +76,112 @@ class WheelInfo:
     url: str
     size: int
     sha256: str
+    selected_size: int = 0
+
+
+class _RangeReader:
+    """Seekable read-only HTTP view of a wheel, fetching only needed byte ranges."""
+
+    def __init__(self, url: str, size: int) -> None:
+        self.url = url
+        self.size = size
+        self.position = 0
+        self._cache_start = -1
+        self._cache = b""
+        self.bytes_fetched = 0
+        self.on_bytes: Callable[[int], None] | None = None
+        self._closed = False
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        if self._closed:
+            raise ValueError("I/O operation on closed wheel reader")
+        if whence == os.SEEK_CUR:
+            offset += self.position
+        elif whence == os.SEEK_END:
+            offset += self.size
+        elif whence != os.SEEK_SET:
+            raise ValueError(f"invalid whence ({whence}, should be 0, 1 or 2)")
+        if offset < 0:
+            raise ValueError("negative seek position")
+        self.position = offset
+        return offset
+
+    def tell(self) -> int:
+        return self.position
+
+    def readable(self) -> bool:
+        return not self._closed
+
+    def seekable(self) -> bool:
+        return not self._closed
+
+    def read(self, size: int = -1) -> bytes:
+        if self._closed:
+            raise ValueError("I/O operation on closed wheel reader")
+        if size is None or size < 0:
+            size = max(0, self.size - self.position)
+        end = min(self.position + size, self.size)
+        chunks: list[bytes] = []
+        while self.position < end:
+            cached_end = self._cache_start + len(self._cache)
+            if not (self._cache_start <= self.position < cached_end):
+                self._fetch()
+                cached_end = self._cache_start + len(self._cache)
+            offset = self.position - self._cache_start
+            count = min(end - self.position, cached_end - self.position)
+            chunks.append(self._cache[offset:offset + count])
+            self.position += count
+        return b"".join(chunks)
+
+    def _fetch(self) -> None:
+        start = self.position
+        end = min(start + _RANGE_BLOCK, self.size) - 1
+        req = urllib.request.Request(
+            self.url,
+            headers={"Range": f"bytes={start}-{end}", "User-Agent": _USER_AGENT},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=_TIMEOUT) as response:
+                status = getattr(response, "status", None) or response.getcode()
+                if status != 206:
+                    raise _RangeUnsupported(
+                        "O servidor não aceita download parcial; será usado o wheel completo.")
+                content_range = response.headers.get("Content-Range", "")
+                match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range)
+                expected_length = end - start + 1
+                content_length = response.headers.get("Content-Length")
+                if (match is None or content_length is None
+                        or int(match.group(1)) != start or int(match.group(2)) != end
+                        or int(match.group(3)) != self.size
+                        or int(content_length) != expected_length):
+                    raise GpuSetupError("Resposta de intervalo inválida ao ler o wheel.")
+                data = response.read(expected_length + 1)
+        except (OSError, TimeoutError) as exc:
+            raise GpuSetupError(f"Falha ao ler o wheel {self.url}: {exc}") from exc
+        if len(data) != expected_length:
+            raise GpuSetupError("Tamanho inesperado na resposta parcial do wheel.")
+        self._cache_start, self._cache = start, data
+        self.bytes_fetched += len(data)
+        if self.on_bytes is not None:
+            self.on_bytes(len(data))
+
+    def close(self) -> None:
+        self._closed = True
+        self._cache = b""
+
+
+@dataclass
+class _PreparedWheel:
+    wheel: WheelInfo
+    reader: _RangeReader | None
+    archive: zipfile.ZipFile
+    members: tuple[tuple[zipfile.ZipInfo, bytes], ...]
+    selected_size: int
+
+    def close(self) -> None:
+        self.archive.close()
+        if self.reader is not None:
+            self.reader.close()
 
 
 # ------------------------------------------------------------------------ detection
@@ -154,65 +277,163 @@ def _download(wheel: WheelInfo, dest: Path, on_bytes: Callable[[int], None]) -> 
         raise GpuSetupError(f"Verificação de integridade (SHA-256) falhou para {wheel.name}.")
 
 
-def _extract_dlls(wheel_path: Path, target: Path) -> int:
-    """Extract ``nvidia/*/bin/*.dll`` flat into ``target``; returns the file count."""
-    count = 0
-    with zipfile.ZipFile(wheel_path) as zf:
-        for member in zf.namelist():
-            if _DLL_MEMBER.match(member):
-                with zf.open(member) as src, open(target / Path(member).name, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
-                count += 1
-    return count
+def _wheel_members(
+    wheel: WheelInfo, archive: zipfile.ZipFile,
+) -> tuple[tuple[zipfile.ZipInfo, bytes], ...]:
+    required = _REQUIRED_DLLS.get(wheel.name)
+    if required is None:
+        raise GpuSetupError(f"Pacote NVIDIA não reconhecido: {wheel.name}.")
+
+    record_prefix = wheel.name.replace("-", "_") + "-"
+    record_names = [name for name in archive.namelist()
+                    if name.startswith(record_prefix) and name.endswith(".dist-info/RECORD")]
+    if len(record_names) != 1:
+        raise GpuSetupError(f"RECORD ausente ou ambíguo no pacote {wheel.name}.")
+
+    expected: dict[str, tuple[bytes, int]] = {}
+    with archive.open(record_names[0]) as record_file:
+        rows = csv.reader(io.StringIO(record_file.read().decode("utf-8")))
+        for row in rows:
+            if not row or row[0] not in required:
+                continue
+            if len(row) != 3 or not row[1].startswith("sha256="):
+                raise GpuSetupError(f"Hash inválido no RECORD de {wheel.name}.")
+            encoded = row[1][len("sha256="):]
+            try:
+                digest = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+                size = int(row[2])
+            except (ValueError, base64.binascii.Error) as exc:
+                raise GpuSetupError(f"RECORD inválido no pacote {wheel.name}.") from exc
+            expected[row[0]] = (digest, size)
+
+    members = []
+    for member in required:
+        try:
+            info = archive.getinfo(member)
+            digest, size = expected[member]
+        except KeyError as exc:
+            raise GpuSetupError(f"{member} ausente do pacote {wheel.name}.") from exc
+        if size != info.file_size or len(digest) != hashlib.sha256().digest_size:
+            raise GpuSetupError(f"Metadados de integridade inválidos para {member}.")
+        members.append((info, digest))
+    return tuple(members)
+
+
+def _prepare_wheel(wheel: WheelInfo) -> _PreparedWheel:
+    reader = _RangeReader(wheel.url, wheel.size)
+    archive = None
+    try:
+        archive = zipfile.ZipFile(reader)
+        members = _wheel_members(wheel, archive)
+        selected_size = (sum(info.compress_size for info, _ in members)
+                         + reader.bytes_fetched + len(members) * _RANGE_BLOCK)
+        return _PreparedWheel(wheel, reader, archive, members, selected_size)
+    except BaseException:
+        if archive is not None:
+            archive.close()
+        reader.close()
+        raise
+
+
+def _extract_members(
+    archive: zipfile.ZipFile,
+    members: tuple[tuple[zipfile.ZipInfo, bytes], ...],
+    target: Path,
+) -> None:
+    for info, expected_digest in members:
+        destination = target / Path(info.filename).name
+        digest = hashlib.sha256()
+        size = 0
+        with archive.open(info) as src, destination.open("wb") as dst:
+            while chunk := src.read(_CHUNK):
+                dst.write(chunk)
+                digest.update(chunk)
+                size += len(chunk)
+        if size != info.file_size or digest.digest() != expected_digest:
+            destination.unlink(missing_ok=True)
+            raise GpuSetupError(f"Verificação de integridade falhou para {info.filename}.")
 
 
 def download_cuda(progress_cb: ProgressCb | None = None, dry_run: bool = False) -> list[WheelInfo]:
     """Download and install the CUDA runtime DLLs into :func:`cuda_dir`.
 
-    With ``dry_run`` only the PyPI URLs / sizes are resolved (nothing is downloaded).
+    With ``dry_run`` the PyPI metadata and wheel indexes are read by HTTP range; DLL
+    contents are not downloaded. Hosts without range support fall back to full wheels.
     Returns the wheels involved. Raises :class:`GpuSetupError` on any failure; the
     previous installation (if any) is only replaced once everything succeeded.
     """
     report = progress_cb or (lambda _f, _m: None)
     report(0.0, "Consultando o PyPI…")
     wheels = resolve_all()
-    for w in wheels:
-        log.info("resolved %s %s (%.0f MB) %s", w.name, w.version, w.size / 1e6, w.url)
-    if dry_run:
-        return wheels
-
-    total = sum(w.size for w in wheels) or 1
-    done = 0
-    target = cuda_dir()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix="cuda-", dir=target.parent))
+    prepared: dict[str, _PreparedWheel] = {}
+    staging: Path | None = None
     try:
-        for w in wheels:
-            wheel_file = staging / f"{w.name}.whl"
+        selected_sizes: dict[str, int] = {}
+        for wheel in wheels:
+            try:
+                item = _prepare_wheel(wheel)
+            except _RangeUnsupported:
+                selected_sizes[wheel.name] = wheel.size
+                log.warning("%s does not support HTTP ranges; using the full wheel", wheel.name)
+            else:
+                prepared[wheel.name] = item
+                selected_sizes[wheel.name] = item.selected_size
 
-            def on_bytes(n: int, _w: WheelInfo = w) -> None:
-                nonlocal done
-                done += n
-                report(min(done / total, 0.99), f"Baixando {_w.name} {_w.version}… "
-                                                f"{done / 1e6:.0f} de {total / 1e6:.0f} MB")
+        result = [replace(wheel, selected_size=selected_sizes[wheel.name]) for wheel in wheels]
+        for wheel in result:
+            log.info("resolved %s %s (%.0f MB to download; wheel %.0f MB) %s",
+                     wheel.name, wheel.version, wheel.selected_size / 1e6, wheel.size / 1e6,
+                     wheel.url)
+        if dry_run:
+            return result
 
-            _download(w, wheel_file, on_bytes)
-            report(min(done / total, 0.99), f"Extraindo {w.name}…")
-            if _extract_dlls(wheel_file, staging) == 0:
-                raise GpuSetupError(f"O pacote {w.name} não contém DLLs esperadas.")
-            wheel_file.unlink()
+        total = sum(wheel.selected_size for wheel in result) or 1
+        downloaded = [sum(item.reader.bytes_fetched for item in prepared.values()
+                          if item.reader is not None)]
+
+        def on_bytes(count: int, description: str) -> None:
+            downloaded[0] += count
+            report(min(downloaded[0] / total, 0.99),
+                   f"{description} {downloaded[0] / 1e6:.0f} de {total / 1e6:.0f} MB")
+
+        target = cuda_dir()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix="cuda-", dir=target.parent))
+        for wheel in wheels:
+            item = prepared.get(wheel.name)
+            if item is not None:
+                if item.reader is not None:
+                    item.reader.on_bytes = lambda n, name=wheel.name: on_bytes(
+                        n, f"Baixando e verificando {name}…")
+                _extract_members(item.archive, item.members, staging)
+            else:
+                wheel_file = staging / f"{wheel.name}.whl"
+
+                def on_full_wheel_bytes(count: int, name: str = wheel.name) -> None:
+                    on_bytes(count, f"Baixando {name}…")
+
+                _download(wheel, wheel_file, on_full_wheel_bytes)
+                with zipfile.ZipFile(wheel_file) as archive:
+                    _extract_members(archive, _wheel_members(wheel, archive), staging)
+                wheel_file.unlink()
+
+            report(min(downloaded[0] / total, 0.99), f"Validando {wheel.name}…")
+
         if not (staging / _KEY_DLL).exists():
             raise GpuSetupError(f"{_KEY_DLL} não encontrado após a extração.")
         (staging / _MARKER).write_text("\n".join(f"{w.name}=={w.version}" for w in wheels),
                                        encoding="utf-8")
         shutil.rmtree(target, ignore_errors=True)
         staging.replace(target)          # atomic swap on the same volume
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-    report(1.0, "Aceleração NVIDIA instalada.")
-    log.info("CUDA libraries installed in %s", target)
-    return wheels
+        staging = None
+        report(1.0, "Aceleração NVIDIA instalada.")
+        log.info("CUDA libraries installed in %s", target)
+        return result
+    finally:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+        for item in prepared.values():
+            item.close()
 
 
 # ------------------------------------------------------------------------ GUI (--setup-gpu)

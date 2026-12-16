@@ -307,6 +307,7 @@ class SettingsDialog(QDialog):
         self.add_page("cleanup", "Limpeza", self.cleanup_page)
         self.add_page("shortcuts", "Atalhos", self._page_shortcuts(values))
         self.add_page("advanced", "Avançado", self._page_performance(values))
+        self.use_gpu.toggled.connect(self.models_page.set_use_gpu)
         for page in (self.models_page, self.mic_page, self.words_page, self.cleanup_page):
             self.add_values_provider(page.values)
         self.add_validator(self.cleanup_page.validate)
@@ -540,7 +541,7 @@ class SettingsDialog(QDialog):
         self.gpu_bar.setTextVisible(False)
         self.gpu_bar.setFixedHeight(8)
         self.gpu_bar.hide()
-        self.gpu_btn = QPushButton("Baixar e ativar (~1,2 GB)")
+        self.gpu_btn = QPushButton(f"Baixar e ativar ({gpu_setup.CUDA_DOWNLOAD_ESTIMATE_LABEL})")
         self.gpu_btn.setProperty("variant", "primary")
         self.gpu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.gpu_btn.clicked.connect(lambda *_: self._start_gpu_download())
@@ -596,7 +597,7 @@ class SettingsDialog(QDialog):
                                   "para transcrever muito mais rápido. O download é feito direto "
                                   "do PyPI oficial e o áudio nunca sai do seu computador.")
             self.gpu_btn.setEnabled(self._gpu is not None)
-            self.gpu_btn.setText("Baixar e ativar (~1,2 GB)")
+            self.gpu_btn.setText(f"Baixar e ativar ({gpu_setup.CUDA_DOWNLOAD_ESTIMATE_LABEL})")
             self.gpu_btn.show()
             self.gpu_bar.hide()
 
