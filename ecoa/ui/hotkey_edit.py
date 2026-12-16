@@ -38,6 +38,10 @@ def _special_keys() -> dict[int, str]:
     return {int(v.value if hasattr(v, "value") else v): s for v, s in table.items()}
 
 
+_MODIFIER_KEYS = {int(k) for k in (Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_Shift, Qt.Key.Key_Meta,
+                                   Qt.Key.Key_AltGr, Qt.Key.Key_CapsLock)} if QT_AVAILABLE else set()
+
+
 def qt_event_to_combo(modifiers: Any, key: int) -> str | None:
     """Qt key event -> pynput combo, or None while only modifiers are held."""
     mods = []
@@ -133,6 +137,8 @@ class HotkeyField(QPushButton):
                 self._combo = combo
                 self.stop_recording()
                 self.changed.emit(combo)
+            elif key not in _MODIFIER_KEYS:      # not a bare modifier: say why nothing happened
+                self.setText("Tecla não suportada — tente outra")
         event.accept()
 
     @guarded

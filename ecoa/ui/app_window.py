@@ -138,6 +138,7 @@ class PremiumUI(QObject):
     requestCopyLast = pyqtSignal()
     requestClear = pyqtSignal()
     requestSettings = pyqtSignal(object)      # dict, see module docstring
+    requestHotkeysPaused = pyqtSignal(bool)   # Settings is recording a shortcut: mute the global ones
     requestGpuReload = pyqtSignal()           # NVIDIA libs finished downloading: reload the model
     requestQuitForUpdate = pyqtSignal()       # installer started: release the mutex and quit
     viewChanged = pyqtSignal(str)
@@ -561,6 +562,7 @@ class PremiumUI(QObject):
                              models=self.model_downloads, active_model=active)
         dlg.previewChanged.connect(self._on_preview)
         dlg.saved.connect(self._on_settings_saved)
+        dlg.hotkeyRecording.connect(self.requestHotkeysPaused)
         dlg.checkUpdatesRequested.connect(lambda: self.check_for_updates(manual=True))
         dlg.finished.connect(self._on_dialog_finished)
         self._dialog = dlg
@@ -849,6 +851,7 @@ class PremiumUI(QObject):
 
     @guarded
     def _on_dialog_finished(self, _result: int) -> None:
+        self.requestHotkeysPaused.emit(False)      # closing mid-recording must not leave them muted
         if self._dialog is not None:
             self._dialog.deleteLater()
         self._dialog = None

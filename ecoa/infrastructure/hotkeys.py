@@ -67,6 +67,7 @@ class HotkeyManager:
         self._pressed: set[Any] = set()        # canonical keys currently held
         self._ptt_keys: frozenset[Any] = frozenset()
         self._ptt_active = False
+        self._paused = False                   # Settings is recording a new combo
         self._toggle_keys: dict[str, frozenset[Any]] = {}
         self._toggle_armed: dict[str, bool] = {}   # False while a fired combo is still held
         self._last_fire: dict[str, float] = {}
@@ -117,6 +118,21 @@ class HotkeyManager:
         self._apply_config()
         log.info("hotkeys re-registered: ptt=%s %s", self.cfg.push_to_talk,
                  {a: getattr(self.cfg, a) for a in self._toggle_keys})
+
+    def pause(self, paused: bool) -> None:
+        """Ignore every key while Settings records a new combo.
+
+        Without it the recorder shares the keyboard with the live listener: pressing the old
+        (or any active) combo hides the window / starts dictation mid-recording.
+        """
+        with self._lock:
+            self._paused = paused
+            fire_release = self._ptt_active
+            self._ptt_active = False
+            self._pressed.clear()
+            self._toggle_armed = {a: True for a in self._toggle_keys}
+        if paused and fire_release:
+            self._fire("ptt_release")
 
     def _apply_config(self) -> None:
         with self._lock:
@@ -171,6 +187,8 @@ class HotkeyManager:
             k = self._canonical(key)
             to_fire: list[str] = []
             with self._lock:
+                if self._paused:
+                    return
                 self._pressed.add(k)
                 if self._ptt_keys and not self._ptt_active and self._ptt_keys <= self._pressed:
                     self._ptt_active = True
@@ -195,6 +213,8 @@ class HotkeyManager:
             k = self._canonical(key)
             fire_release = False
             with self._lock:
+                if self._paused:
+                    return
                 self._pressed.discard(k)
                 if self._ptt_active and k in self._ptt_keys:
                     self._ptt_active = False
