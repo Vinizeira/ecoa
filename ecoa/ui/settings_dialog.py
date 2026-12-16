@@ -23,8 +23,8 @@ import logging
 import threading
 from typing import Any, Callable
 
-from ecoa import gpu_setup
-from ecoa.hotkeys import validate_combo
+from ecoa.infrastructure import gpu_setup
+from ecoa.infrastructure.hotkeys import validate_combo
 
 from .hotkey_edit import HotkeyField
 from .theme import ALT_ACCENT, DEFAULT_ACCENT, MOTION, current_theme, hex_to_rgba, mix, to_hex
@@ -710,7 +710,7 @@ class SettingsDialog(QDialog):
         note = self._hotkey_notes[key]
         if note.isVisible():                       # an error/warning is already showing: keep it
             return
-        from ecoa.hotkeys import format_combo
+        from ecoa.infrastructure.hotkeys import format_combo
         note.setProperty("tone", "success")
         note.setText(f"✓ Atalho gravado: {format_combo(self._hotkey_fields[key].combo)} — vale ao Salvar")
         note.show()

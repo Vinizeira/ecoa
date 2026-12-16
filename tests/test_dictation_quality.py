@@ -9,9 +9,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ecoa.postprocess import TextCleaner  # noqa: E402
-from ecoa.transcriber import choose_language  # noqa: E402
-from ecoa.vocabulary import (  # noqa: E402
+from ecoa.domain.text_cleaner import TextCleaner  # noqa: E402
+from ecoa.infrastructure.transcriber import choose_language  # noqa: E402
+from ecoa.domain.vocabulary import (  # noqa: E402
     apply_corrections,
     parse_entries,
     project_from_title,

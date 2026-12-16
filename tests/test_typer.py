@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ecoa.typer import TextTyper
+from ecoa.infrastructure.typer import TextTyper
 
 
 def _queued_typer() -> TextTyper:
@@ -67,7 +67,7 @@ class ClipboardPasteTests(unittest.TestCase):
         typer._ctl = MagicMock()
         return typer, clipboard
 
-    @patch("ecoa.typer.time.sleep")
+    @patch("ecoa.infrastructure.typer.time.sleep")
     def test_clears_transcription_when_previous_clipboard_was_not_text(
         self, _sleep: MagicMock
     ) -> None:
@@ -78,7 +78,7 @@ class ClipboardPasteTests(unittest.TestCase):
         self.assertEqual(clipboard.set.call_args_list[0].args, ("private dictation",))
         self.assertEqual(clipboard.set.call_args_list[-1].args, ("",))
 
-    @patch("ecoa.typer.time.sleep")
+    @patch("ecoa.infrastructure.typer.time.sleep")
     def test_restores_previous_text_if_paste_raises(self, _sleep: MagicMock) -> None:
         typer, clipboard = self._typer("existing text")
         typer._ctl.pressed.side_effect = RuntimeError("paste failed")

@@ -1,5 +1,5 @@
 """
-Friendly, non-error hint about NVIDIA acceleration (see :mod:`ecoa.gpu_setup`).
+Friendly, non-error hint about NVIDIA acceleration (see :mod:`ecoa.infrastructure.gpu_setup`).
 
 * ``"auto"``  - device is "auto", an NVIDIA GPU exists, the optional CUDA DLLs are not
   downloaded: Ecoa runs on the CPU on purpose. One info card per launch, at most
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ecoa import gpu_setup
+from ecoa.infrastructure import gpu_setup
 
 from .ui_components import QT_AVAILABLE, guarded, require_qt
 

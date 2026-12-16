@@ -142,21 +142,13 @@ Models are downloaded into the local Ecoa data directory and verified before use
 ```text
 ecoa/
 ├── ecoa/
-│   ├── main.py             # Orchestrator and thread coordination
-│   ├── audio.py            # PortAudio capture, VAD, and segmentation
-│   ├── transcriber.py      # faster-whisper and sherpa-onnx backends
-│   ├── model_catalog.py    # Model sources, sizes, and verification
-│   ├── model_download.py   # Verified model downloads
-│   ├── gpu_setup.py        # On-demand NVIDIA DLL setup
-│   ├── postprocess.py      # Final and partial text cleanup
-│   ├── vocabulary.py       # Custom words and filler handling
-│   ├── ai_cleanup.py       # Optional text-only Claude cleanup
-│   ├── typer.py            # Clipboard paste or keystroke injection
-│   ├── hotkeys.py          # Global shortcuts and push-to-talk
-│   ├── storage.py          # SQLite history and search
-│   ├── config.py           # Local configuration
-│   ├── gui.py              # Classic overlay
-│   └── ui/                 # Premium Focus/Docked interface
+│   ├── application/        # Use cases, ports, contracts, and typed settings
+│   ├── domain/              # Pure text and vocabulary rules
+│   ├── infrastructure/    # Audio, models, persistence, input, updates, OS adapters
+│   ├── presentation/      # Classic overlay
+│   ├── runtime/           # Pipeline coordinator and worker-thread lifecycle
+│   ├── ui/                # Premium Focus/Docked interface
+│   └── main.py            # CLI and desktop composition root
 ├── packaging/              # PyInstaller and Inno Setup files
 ├── docs/                   # Installation and technical documentation
 ├── tests/                  # Dictation-quality and component tests

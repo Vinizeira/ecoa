@@ -18,8 +18,8 @@ import logging
 import threading
 from typing import Any
 
-from ecoa import ai_cleanup, gpu_setup, model_catalog
-from ecoa.model_catalog import ModelSpec
+from ecoa.infrastructure import ai_cleanup, gpu_setup, model_catalog
+from ecoa.infrastructure.model_catalog import ModelSpec
 
 from .ui_components import QT_AVAILABLE, IconButton, guarded, require_qt
 
@@ -144,7 +144,7 @@ class ModelDownloadManager(QObject):
             ev.set()
 
     def _work(self, spec: ModelSpec, ev: threading.Event) -> None:
-        from ecoa.model_download import DownloadCancelled, download_model
+        from ecoa.infrastructure.model_download import DownloadCancelled, download_model
 
         def report(frac: float, msg: str) -> None:
             self.state[spec.id] = (frac, msg)
@@ -430,7 +430,7 @@ class MicrophonePage(QWidget):
     @staticmethod
     def _input_devices() -> list[dict]:
         """Inputs of the default host API only (Windows lists each mic 3-4 times otherwise)."""
-        from ecoa.audio import AudioStreamer
+        from ecoa.infrastructure.audio import AudioStreamer
         devs = AudioStreamer.list_devices()
         default_api = next((d["hostapi"] for d in devs if d.get("is_default")), None)
         out = [d for d in devs if default_api is None or d["hostapi"] == default_api]

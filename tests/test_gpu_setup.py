@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ecoa.gpu_setup import (
+from ecoa.infrastructure.gpu_setup import (
     GpuSetupError,
     WheelInfo,
     _RangeReader,
@@ -85,7 +85,7 @@ class RangedWheelTests(unittest.TestCase):
             start, end = int(start_text), int(end_text)
             return _RangeResponse(content[start:end + 1], start, len(content))
 
-        with patch("ecoa.gpu_setup.urllib.request.urlopen", side_effect=ranged_response):
+        with patch("ecoa.infrastructure.gpu_setup.urllib.request.urlopen", side_effect=ranged_response):
             prepared = _prepare_wheel(wheel)
             try:
                 with tempfile.TemporaryDirectory() as temp_dir:
@@ -113,7 +113,7 @@ class RangedWheelTests(unittest.TestCase):
             start, end = int(start_text), int(end_text)
             return _RangeResponse(content[start:end + 1], start, len(content))
 
-        with patch("ecoa.gpu_setup.urllib.request.urlopen", side_effect=ranged_response):
+        with patch("ecoa.infrastructure.gpu_setup.urllib.request.urlopen", side_effect=ranged_response):
             prepared = _prepare_wheel(wheel)
             try:
                 with tempfile.TemporaryDirectory() as temp_dir:
@@ -126,7 +126,7 @@ class RangedWheelTests(unittest.TestCase):
     def test_server_ignoring_range_is_rejected_without_reading_full_wheel(self) -> None:
         response = _RangeResponse(b"wheel contents", 0, 100, status=200)
         reader = _RangeReader("https://example.test/cublas.whl", 100)
-        with patch("ecoa.gpu_setup.urllib.request.urlopen", return_value=response):
+        with patch("ecoa.infrastructure.gpu_setup.urllib.request.urlopen", return_value=response):
             with self.assertRaises(GpuSetupError):
                 reader.read(1)
         self.assertFalse(response.read_called)
@@ -158,11 +158,11 @@ class RangedWheelTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "Ecoa" / "cuda"
             with (
-                patch("ecoa.gpu_setup.resolve_all", return_value=wheels),
-                patch("ecoa.gpu_setup._prepare_wheel",
+                patch("ecoa.infrastructure.gpu_setup.resolve_all", return_value=wheels),
+                patch("ecoa.infrastructure.gpu_setup._prepare_wheel",
                       side_effect=_RangeUnsupported("ranges unavailable")),
-                patch("ecoa.gpu_setup._download", side_effect=download_full),
-                patch("ecoa.gpu_setup.cuda_dir", return_value=target),
+                patch("ecoa.infrastructure.gpu_setup._download", side_effect=download_full),
+                patch("ecoa.infrastructure.gpu_setup.cuda_dir", return_value=target),
             ):
                 result = download_cuda()
 
