@@ -732,6 +732,22 @@ def _acquire_single_instance_mutex() -> bool:
     return ctypes.get_last_error() != 183          # ERROR_ALREADY_EXISTS
 
 
+def _release_single_instance_mutex() -> None:
+    """Drop the mutex early (in-app update): the installer waits for it before replacing files."""
+    global _mutex_handle
+    if sys.platform != "win32" or not _mutex_handle:
+        return
+    import ctypes
+    ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(_mutex_handle))
+    _mutex_handle = None
+
+
+def _quit_for_update(app: QApplication) -> None:
+    """The verified installer is running: let it replace our files, it reopens Ecoa when done."""
+    _release_single_instance_mutex()
+    app.quit()
+
+
 def _notify_running_instance() -> None:
     """Ask the already-running Ecoa to show its window (best effort)."""
     sock = QLocalSocket()
@@ -880,6 +896,7 @@ def main(argv: list[str] | None = None) -> int:
         gui.requestSettings.connect(orch.apply_settings)
         gui.requestGpuReload.connect(orch.reload_model)
         gui.visibilityChanged.connect(orch.on_visibility)
+        gui.requestQuitForUpdate.connect(lambda: _quit_for_update(app))
     else:
         gui = OverlayGUI(cfg.ui)
     b = orch.bridge
@@ -907,6 +924,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         gui.show()                                # no tray to come back from: never start invisible
     orch.start()
+    start_update_check = getattr(gui, "start_update_check_soon", None)
+    if start_update_check is not None:
+        start_update_check()                      # background, after a delay; never blocks startup
     return app.exec()
 
 

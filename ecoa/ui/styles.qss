@@ -638,6 +638,13 @@ QFrame[role="banner"] QLabel {
     color: {{text}};
 }
 
+/* "Nova versão disponível" card in the docked window */
+QFrame[role="update"] {
+    background: {{accent_soft}};
+    border: 1px solid {{accent_border}};
+    border-radius: {{r_md}};
+}
+
 /* "Copiar" on a history card */
 QPushButton[role="copy"] {
     background: {{input_bg}};

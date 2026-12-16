@@ -499,6 +499,11 @@ class DockedWindow(QWidget):
         self.banner.hide()
         self._root.addWidget(self.banner)
 
+        # "Nova versão disponível" (hidden until the update check finds one; see ecoa.ui.updates).
+        from .updates import UpdateNotice
+        self.update_notice = UpdateNotice(self.panel)
+        self._root.addWidget(self.update_notice)
+
         self.wave = WaveformVisualizer(40, self.panel)
         self.wave.setFixedHeight(44)
         self._root.addWidget(self.wave)

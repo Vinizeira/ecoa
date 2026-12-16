@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased (0.1.4)
+
+### Added
+- **Automatic update check**: when the installed app opens, Ecoa asks GitHub for the latest
+  release in the background. A newer version shows "Nova versão X disponível" in the docked
+  window (plus a pill toast and a tray balloon) with "Baixar e instalar", "Ver novidades",
+  "Agora não" and "Pular esta versão". The installer is downloaded only on request, verified
+  (sha256 digest from GitHub, or at least its size) and, after "Instalar e reiniciar", run
+  silently; Ecoa closes and reopens on the new version.
+- "Verificar atualizações" in the tray menu and in Settings › Avançado, with a switch to turn
+  the check at startup off (on by default). Only the version is requested; nothing about the
+  user, their audio or text is sent.
+
 ## 0.1.3
 
 ### Fixed
