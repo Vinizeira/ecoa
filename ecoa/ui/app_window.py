@@ -142,6 +142,7 @@ class PremiumUI(QObject):
     requestToggleMode = pyqtSignal()
     requestQuit = pyqtSignal()
     requestCopyLast = pyqtSignal()
+    requestKeepEntry = pyqtSignal(float)      # created_at of a copied history card
     requestClear = pyqtSignal()
     requestSettings = pyqtSignal(object)      # dict, see module docstring
     requestHotkeysPaused = pyqtSignal(bool)   # Settings is recording a shortcut: mute the global ones
@@ -291,6 +292,7 @@ class PremiumUI(QObject):
         d.requestContextMenu.connect(self._popup_menu)
         d.requestPositionMenu.connect(self._popup_position_menu)
         d.history.copied.connect(lambda _t: self.toast("Copiado", "success", 1200))
+        d.history.keepRequested.connect(self.requestKeepEntry.emit)
         n, u = d.update_notice, self.updates
         n.installRequested.connect(self._on_update_install)
         n.notesRequested.connect(self._open_release_notes)
@@ -548,6 +550,12 @@ class PremiumUI(QObject):
     @property
     def last_text(self) -> str:
         return self.dock.history.last_final
+
+    @guarded
+    def remove_history(self, stamps: Any) -> None:
+        """Remove cards of entries the store just auto-deleted."""
+        self.dock.history.remove_entries(stamps)
+        self.pill.set_has_text(bool(self.dock.history.last_final or self.pill.sentence.last_final))
 
     @guarded
     def clear(self) -> None:
