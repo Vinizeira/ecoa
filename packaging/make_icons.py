@@ -17,7 +17,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-ICON_SRC = ROOT / "design" / "brand" / "ecoa-icon-512.png"
+ICON_SRC = ROOT / "design" / "brand" / "ecoa-icon-v2-1024.png"
 OUT = Path(__file__).resolve().parent / "assets"
 
 BG = (11, 16, 32)            # #0B1020
