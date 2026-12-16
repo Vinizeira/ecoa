@@ -7,7 +7,7 @@ Outputs into ``packaging/assets/``:
 * ``wizard-large.bmp`` / ``-2x``    Inno Setup welcome/finish side image (164x314, 328x628)
 * ``wizard-small.bmp`` / ``-2x``    Inno Setup top-right page icon (55x55, 110x110)
 
-Palette: dark #0B1020 background, cyan #22D3EE -> purple #A855F7 accent (design/brand).
+Palette: dark #0B1020 background, cyan #22D3EE -> purple #A855F7 accent.
 Run:  python packaging/make_icons.py
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-ICON_SRC = ROOT / "design" / "brand" / "ecoa-icon-v2-1024.png"
+ICON_SRC = ROOT / "packaging" / "assets" / "ecoa-icon-1024.png"
 OUT = Path(__file__).resolve().parent / "assets"
 
 BG = (11, 16, 32)            # #0B1020
