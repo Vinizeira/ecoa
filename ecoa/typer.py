@@ -268,6 +268,9 @@ class TextTyper:
         self.method = method
         self._on_error = on_error
         self._q: "queue.Queue[object]" = queue.Queue()
+        self._partial_queue_lock = threading.Lock()
+        self._pending_partials: dict[int, str] = {}
+        self._queued_partials: set[int] = set()
         self._clipboard: Optional[_Clipboard] = None  # created on the worker thread
         self._kb: Any = None                           # pynput.keyboard module
         self._ctl: Any = None                          # pynput Controller
@@ -290,11 +293,19 @@ class TextTyper:
 
     def update_partial(self, utterance_id: int, text: str) -> None:
         """Incrementally update the provisional text for the focused typing target."""
-        self._q.put(("partial", int(utterance_id), str(text or "")))
+        uid, value = int(utterance_id), str(text or "")
+        with self._partial_queue_lock:
+            self._pending_partials[uid] = value
+            if uid not in self._queued_partials:
+                self._queued_partials.add(uid)
+                self._q.put(("partial", uid))
 
     def finalize_partial(self, utterance_id: int, text: str) -> None:
         """Replace a provisional utterance with its final transcript exactly once."""
-        self._q.put(("final", int(utterance_id), str(text or "")))
+        uid, value = int(utterance_id), str(text or "")
+        with self._partial_queue_lock:
+            self._pending_partials.pop(uid, None)
+            self._q.put(("final", uid, value))
 
     def stop(self) -> None:
         """Finish pending text and stop the worker (waits up to 2 s)."""
@@ -313,8 +324,10 @@ class TextTyper:
             if item is _SENTINEL:
                 return
             try:
-                if isinstance(item, tuple) and len(item) == 3 and item[0] == "partial":
-                    self._update_partial(item[1], item[2])
+                if isinstance(item, tuple) and len(item) == 2 and item[0] == "partial":
+                    text = self._take_partial(item[1])
+                    if text is not None:
+                        self._update_partial(item[1], text)
                 elif isinstance(item, tuple) and len(item) == 3 and item[0] == "final":
                     self._finalize_partial(item[1], item[2])
                 else:
@@ -322,6 +335,11 @@ class TextTyper:
             except Exception as exc:  # never let the worker die
                 log.exception("text injection failed")
                 self._report(f"Typing failed: {exc}")
+
+    def _take_partial(self, utterance_id: int) -> str | None:
+        with self._partial_queue_lock:
+            self._queued_partials.discard(utterance_id)
+            return self._pending_partials.pop(utterance_id, None)
 
     def _ensure_backend(self) -> bool:
         if self._ctl is not None:
@@ -436,17 +454,24 @@ class TextTyper:
         previous = self._clipboard.get()
         if not self._clipboard.set(text):
             return False
-        time.sleep(CLIPBOARD_SETTLE_S)
-        modifier = self._kb.Key.cmd if sys.platform == "darwin" else self._kb.Key.ctrl
-        with self._ctl.pressed(modifier):
-            self._ctl.press("v")
-            self._ctl.release("v")
-        # The target app reads the clipboard asynchronously when it processes
-        # the Ctrl+V message; restoring too early would paste the *old* content.
-        time.sleep(PASTE_RESTORE_DELAY_S)
-        if previous is not None:
-            self._clipboard.set(previous)
-        return True
+        pasted = False
+        try:
+            time.sleep(CLIPBOARD_SETTLE_S)
+            modifier = self._kb.Key.cmd if sys.platform == "darwin" else self._kb.Key.ctrl
+            with self._ctl.pressed(modifier):
+                self._ctl.press("v")
+                self._ctl.release("v")
+            pasted = True
+            # The target app reads the clipboard asynchronously when it processes
+            # the Ctrl+V message; restoring too early would paste the *old* content.
+            time.sleep(PASTE_RESTORE_DELAY_S)
+            return True
+        finally:
+            if not pasted:
+                time.sleep(PASTE_RESTORE_DELAY_S)
+            restored = self._clipboard.set(previous if previous is not None else "")
+            if not restored:
+                log.warning("could not restore or clear clipboard after paste")
 
     def _type(self, text: str) -> None:
         # Chunking with tiny pauses keeps slow apps (Electron, browsers) from

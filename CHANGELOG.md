@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.2
+
+### Improved
+- NVIDIA acceleration download is smaller (about 570 MB).
+- Release dependencies are hash-pinned, and GitHub Actions use pinned revisions.
+- README and installation instructions have been updated.
+
+### Fixed
+- Dictation text is retained while the model loads, and only finalized text is typed.
+- Model warm-up no longer blocks readiness; switching to typing resets spacing.
+- Clipboard contents are restored or cleared after paste, including when a paste fails.
+
 ## 0.1.1
 
 ### Added
