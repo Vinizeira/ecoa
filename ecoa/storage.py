@@ -1,5 +1,5 @@
 """
-Persistent transcript history for WhisperFlow.
+Persistent transcript history for Ecoa.
 
 `HistoryStore` keeps every *final* transcript in a small SQLite database so the
 user can browse, search and export what they dictated.
@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # only for annotations: keeps this module free of numpy at runtime
-    from whisperflow.events import TranscriptEvent
+    from ecoa.events import TranscriptEvent
 
 log = logging.getLogger(__name__)
 

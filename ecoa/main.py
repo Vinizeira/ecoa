@@ -1,5 +1,5 @@
 """
-WhisperFlow orchestrator — wires every pipeline stage together.
+Ecoa orchestrator — wires every pipeline stage together.
 
 Thread map (see INTERFACES.md):
 
@@ -41,7 +41,7 @@ from .storage import HistoryStore
 from .transcriber import Transcriber
 from .typer import TextTyper
 
-log = logging.getLogger("whisperflow")
+log = logging.getLogger("ecoa")
 
 MODES = ("overlay", "typing")
 
@@ -362,7 +362,7 @@ class Orchestrator:
 def _setup_logging(verbose: bool) -> None:
     APP_DIR.mkdir(parents=True, exist_ok=True)
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(threadName)-12s %(name)s: %(message)s")
-    file_h = RotatingFileHandler(APP_DIR / "whisperflow.log", maxBytes=2_000_000,
+    file_h = RotatingFileHandler(APP_DIR / "ecoa.log", maxBytes=2_000_000,
                                  backupCount=3, encoding="utf-8")
     file_h.setFormatter(fmt)
     con_h = logging.StreamHandler()
@@ -374,7 +374,7 @@ def _setup_logging(verbose: bool) -> None:
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="whisperflow", description="Real-time local voice-to-text")
+    p = argparse.ArgumentParser(prog="ecoa", description="Real-time local voice-to-text")
     p.add_argument("--model", help="tiny|base|small|medium|large-v3|distil-large-v3")
     p.add_argument("--language", help="force language, e.g. pt or en (default: auto)")
     p.add_argument("--device", choices=["auto", "cpu", "cuda"])
@@ -417,7 +417,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     app = QApplication(sys.argv)
-    app.setApplicationName("WhisperFlow")
+    app.setApplicationName("Ecoa")
     app.setQuitOnLastWindowClosed(False)          # lives in the tray when hidden
 
     orch = Orchestrator(cfg)

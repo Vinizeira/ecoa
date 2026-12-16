@@ -273,9 +273,10 @@ def enable_native_backdrop(widget: "QWidget", dark: bool = True,
     * **macOS / Linux** - not implemented here (would need NSVisualEffectView via
       PyObjC or compositor-specific hints such as KWin blur); simulated glass is used.
 
-    Set ``WF_BACKDROP=0`` to disable the attempt entirely.
+    Set ``ECOA_BACKDROP=0`` to disable the attempt entirely.
     """
-    if sys.platform != "win32" or os.environ.get("WF_BACKDROP", "1").strip() in ("0", "false", "no"):
+    backdrop = os.environ.get("ECOA_BACKDROP", os.environ.get("WF_BACKDROP", "1"))  # WF_ = legacy name
+    if sys.platform != "win32" or backdrop.strip() in ("0", "false", "no"):
         return "none"
     try:
         import ctypes

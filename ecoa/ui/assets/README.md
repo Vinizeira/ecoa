@@ -1,7 +1,7 @@
 # Ecoa premium UI assets
 
 `icons/*.svg` hold the icon set used by the premium UI. These files are reference copies:
-at runtime the same markup is inlined from `whisperflow/ui/icons.py` and rendered with
+at runtime the same markup is inlined from `ecoa/ui/icons.py` and rendered with
 `QSvgRenderer`, so the app needs no files on disk.
 
 - Grid: 24×24 viewBox, 2 px stroke, round caps and joins. That matches the optical weight of
@@ -12,4 +12,4 @@ at runtime the same markup is inlined from `whisperflow/ui/icons.py` and rendere
 - Glyphs: `play`, `pause`, `clear` (eraser), `settings`, `dock` (window with side panel = Full
   view), `focus` (pill = Focus mode), `close`, `copy`, `mic` (tray icon), `check` (shown when a
   final transcript settles).
-- To regenerate the files after editing `icons.py`, run `py -m whisperflow.ui.icons --write`.
+- To regenerate the files after editing `icons.py`, run `py -m ecoa.ui.icons --write`.

@@ -1,8 +1,8 @@
 # Ecoa: design system e UI premium
 
-Este documento descreve a camada visual premium do Ecoa (`whisperflow/ui/`): a identidade visual, os componentes e as decisões de UX por trás de cada um. A interface usa glassmorphism em modo escuro com um acento neon. O ciano `#22D3EE` é o padrão e o roxo `#A855F7` é a alternativa. A ideia é parecer nativa no Windows 11 e no macOS sem perder uma personalidade própria.
+Este documento descreve a camada visual premium do Ecoa (`ecoa/ui/`): a identidade visual, os componentes e as decisões de UX por trás de cada um. A interface usa glassmorphism em modo escuro com um acento neon. O ciano `#22D3EE` é o padrão e o roxo `#A855F7` é a alternativa. A ideia é parecer nativa no Windows 11 e no macOS sem perder uma personalidade própria.
 
-> Status: o código compila (`py_compile`) e os autotestes em Python puro passam (tokens do QSS, contraste WCAG, mapeamento dBFS e suavização). **A GUI não foi executada**, porque o PyQt6 não está instalado nesta máquina. Na primeira execução real, rode `py -m whisperflow.ui.app_window` e confira o resultado visualmente.
+> Status: o código compila (`py_compile`) e os autotestes em Python puro passam (tokens do QSS, contraste WCAG, mapeamento dBFS e suavização). **A GUI não foi executada**, porque o PyQt6 não está instalado nesta máquina. Na primeira execução real, rode `py -m ecoa.ui.app_window` e confira o resultado visualmente.
 
 ---
 
@@ -15,7 +15,7 @@ Este documento descreve a camada visual premium do Ecoa (`whisperflow/ui/`): a i
 | `ui/icons.py` | Ícones SVG inline (24×24, traço de 2 px). As mesmas SVGs ficam em `ui/assets/icons/`. |
 | `ui/ui_components.py` | Widgets desenhados com QPainter: `WaveformVisualizer`, `TranscriptionLabel`, `StatusDot`, `IconButton`, `GlassPanel`, `Toast`, além de `enable_native_backdrop`. |
 | `ui/windows.py` | `FocusPill` (modo Foco), `DockedWindow` (modo Completo) e `SettingsDialog`. |
-| `ui/app_window.py` | `PremiumUI`, a fachada compatível com `OverlayGUI`. Inclui a demo (`py -m whisperflow.ui.app_window`). |
+| `ui/app_window.py` | `PremiumUI`, a fachada compatível com `OverlayGUI`. Inclui a demo (`py -m ecoa.ui.app_window`). |
 
 **Por que um template?** O QSS não tem variáveis. Por isso o `styles.qss` usa `{{accent}}`, `{{r_md}}` e similares, e `theme.render_qss()` faz a substituição a partir do tema ativo. Os widgets desenhados à mão (onda, ponto de status, vidro) leem as mesmas cores de `current_theme()` e se inscrevem para receber mudanças de tema. Assim, uma troca de tema repinta tudo de forma coerente.
 
@@ -68,7 +68,7 @@ O tema custom usa a base escura com um acento escolhido no seletor (com swatches
 - `accent_text` é escurecido ou clareado até atingir 4.5:1. Com o roxo `#A855F7`, por exemplo, vira `#AC5EF7` (4.82:1).
 - `on_accent` escolhe preto ou branco, o que contrastar mais.
 
-O autoteste `py -m whisperflow.ui.theme` verifica cinco variações de tema e falha se algum par de texto ficar abaixo de 4.5:1.
+O autoteste `py -m ecoa.ui.theme` verifica cinco variações de tema e falha se algum par de texto ficar abaixo de 4.5:1.
 
 **Opacidade:** o slider (40–100 %) escala o alfa do vidro com a fórmula `alfa × (0.35 + 0.65 × opacidade)`. Mesmo no mínimo resta cerca de 61 % do alfa original, então o texto nunca perde o fundo.
 
@@ -106,7 +106,7 @@ O autoteste `py -m whisperflow.ui.theme` verifica cinco variações de tema e fa
 | Windows 10 1803+ / 11 21H2 | `SetWindowCompositionAttribute` com `ACCENT_ENABLE_ACRYLICBLURBEHIND` (API não documentada) | Funciona em janelas sem moldura; no Windows 10 pode travar ao arrastar |
 | macOS / Linux | Não implementado (exigiria NSVisualEffectView via PyObjC ou hints do KWin) | Vidro simulado |
 
-O blur cobre o retângulo inteiro da janela. Por isso ele só é tentado na **janela ancorada**. Quando o blur está ativo, a janela perde a margem de sombra pintada e o raio cai para 8 px, igual aos cantos do DWM. O pill, que tem formato de cápsula, sempre usa vidro simulado. Para desligar o blur, use `WF_BACKDROP=0` ou `QSettings ui/native_backdrop=false`.
+O blur cobre o retângulo inteiro da janela. Por isso ele só é tentado na **janela ancorada**. Quando o blur está ativo, a janela perde a margem de sombra pintada e o raio cai para 8 px, igual aos cantos do DWM. O pill, que tem formato de cápsula, sempre usa vidro simulado. Para desligar o blur, use `ECOA_BACKDROP=0` ou `QSettings ui/native_backdrop=false`.
 
 ---
 
@@ -181,8 +181,8 @@ Esta é uma análise conceitual de padrões de UX observáveis nessa categoria d
 
 ## 7. Verificação feita
 
-- `py -m py_compile` em todos os arquivos `whisperflow/ui/*.py`: OK.
-- `py -m whisperflow.ui.theme`: renderiza o QSS para cinco temas sem nenhum token restante, com as chaves balanceadas e todos os pares de texto ≥ 4.5:1.
-- `py -m whisperflow.ui.ui_components`: valida o mapeamento dBFS e o envelope (barra cheia abaixo de 15 % em 400 ms, acima de 90 % em 64 ms).
-- `py -m whisperflow.ui.icons`: as 10 SVGs são XML válido.
+- `py -m py_compile` em todos os arquivos `ecoa/ui/*.py`: OK.
+- `py -m ecoa.ui.theme`: renderiza o QSS para cinco temas sem nenhum token restante, com as chaves balanceadas e todos os pares de texto ≥ 4.5:1.
+- `py -m ecoa.ui.ui_components`: valida o mapeamento dBFS e o envelope (barra cheia abaixo de 15 % em 400 ms, acima de 90 % em 64 ms).
+- `py -m ecoa.ui.icons`: as 10 SVGs são XML válido.
 - **Não verificado:** a renderização real com Qt, o blur nativo do Windows e o comportamento de foco. O PyQt6 não está instalado aqui.
