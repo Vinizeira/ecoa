@@ -16,26 +16,37 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from .theme import MOTION, current_theme, mix
+from .theme import MOTION, current_theme, mix, to_hex
 from .ui_components import (
     QT_AVAILABLE,
-    IconButton,
     ease_in_out_sine,
     guarded,
     qcolor,
     require_qt,
     subscribe_weak,
+    svg_pixmap,
 )
 
 if QT_AVAILABLE:
-    from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
-    from PyQt6.QtGui import QPainter
+    from PyQt6.QtCore import (
+        QEasingCurve,
+        QEvent,
+        QPropertyAnimation,
+        QRectF,
+        QSize,
+        Qt,
+        QTimer,
+        QVariantAnimation,
+        pyqtSignal,
+    )
+    from PyQt6.QtGui import QIcon, QPainter
     from PyQt6.QtWidgets import (
         QApplication,
         QFrame,
         QGraphicsOpacityEffect,
         QHBoxLayout,
         QLabel,
+        QPushButton,
         QScrollArea,
         QSizePolicy,
         QVBoxLayout,
@@ -142,6 +153,7 @@ class HistoryCard(QFrame):
         self._hover = 0.0
         self._settle = 1.0               # 1 = at rest; animates 0 -> 1 after a final lands
         self._enter_anim: QVariantAnimation | None = None
+        self._focused = False
         self.setObjectName("HistoryCard")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
@@ -154,12 +166,17 @@ class HistoryCard(QFrame):
         self.time_label = _role(QLabel(""), "muted")
         self.lang_chip = _role(QLabel(""), "chip", tone="neutral", size="small")
         self.lang_chip.hide()
-        self.btn_copy = IconButton("copy", "Copiar este trecho", self, size=24, icon_size=14)
+        self.btn_copy = _role(QPushButton("Copiar"), "copy")
+        self.btn_copy.setToolTip("Copiar este trecho")
+        self.btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_copy.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_copy.setIconSize(QSize(14, 14))
         sp = self.btn_copy.sizePolicy()
         sp.setRetainSizeWhenHidden(True)             # appearing on hover must not shift the layout
         self.btn_copy.setSizePolicy(sp)
         self.btn_copy.hide()
         self.btn_copy.clicked.connect(lambda *_: self.copy_text())
+        self._refresh_icons()
         head.addWidget(self.time_label)
         head.addWidget(self.lang_chip)
         head.addStretch(1)
@@ -171,6 +188,7 @@ class HistoryCard(QFrame):
         self.body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
                                           | Qt.TextInteractionFlag.TextSelectableByKeyboard)
         self.body.setCursor(Qt.CursorShape.IBeamCursor)
+        self.body.installEventFilter(self)            # keyboard focus (selecting) also reveals "Copiar"
         self.body.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         lay.addWidget(self.body)
 
@@ -185,7 +203,7 @@ class HistoryCard(QFrame):
         self._settle_anim.valueChanged.connect(self._on_settle)
         self._reset_timer = QTimer(self)
         self._reset_timer.setSingleShot(True)
-        self._reset_timer.timeout.connect(lambda: self.btn_copy.set_icon("copy", "Copiar este trecho"))
+        self._reset_timer.timeout.connect(self._reset_copy)
         subscribe_weak(self._on_theme)
 
     # ------------------------------------------------------------------ content
@@ -197,7 +215,9 @@ class HistoryCard(QFrame):
         self.final = False
         self.body.setProperty("partial", "true")
         self.body.setText(text)
-        self.time_label.setText("ao vivo")
+        self.time_label.setText("● ao vivo")
+        self.time_label.setProperty("live", "true")
+        self._repolish(self.time_label)
         self.lang_chip.hide()
         self._repolish(self.body)
 
@@ -205,9 +225,14 @@ class HistoryCard(QFrame):
         self.final = True
         self.body.setProperty("partial", "false")
         self.body.setText(text)
+        self.time_label.setProperty("live", "false")
         self.time_label.setText(time.strftime("%H:%M", time.localtime(ts or time.time())))
+        self._repolish(self.time_label)
         if language:
-            self.lang_chip.setText(str(language).upper())
+            code = str(language).lower()
+            self.lang_chip.setText(code.upper())
+            self.lang_chip.setProperty("tone", code if code in ("pt", "en", "es") else "neutral")
+            self._repolish(self.lang_chip)
             self.lang_chip.show()
         else:
             self.lang_chip.hide()
@@ -220,12 +245,37 @@ class HistoryCard(QFrame):
         st.polish(w)
         w.update()
 
+    def _refresh_icons(self) -> None:
+        col = to_hex(current_theme().rgba("text_secondary"))
+        self._icon_copy = QIcon(svg_pixmap("copy", col, 14, self.devicePixelRatioF()))
+        self._icon_check = QIcon(svg_pixmap("check", to_hex(current_theme().rgba("success")), 14,
+                                            self.devicePixelRatioF()))
+        self.btn_copy.setIcon(self._icon_check if self.btn_copy.text() == "Copiado" else self._icon_copy)
+
+    def _reset_copy(self) -> None:
+        self.btn_copy.setText("Copiar")
+        self.btn_copy.setIcon(self._icon_copy)
+
     @guarded
     def copy_text(self) -> None:
         QApplication.clipboard().setText(self.body.text())
-        self.btn_copy.set_icon("check", "Copiado!")
+        self.btn_copy.setText("Copiado")
+        self.btn_copy.setIcon(self._icon_check)
         self._reset_timer.start(1400)
         self.copied.emit(self.body.text())
+
+    @guarded
+    def eventFilter(self, obj: Any, event: Any) -> bool:  # noqa: N802
+        if obj is self.body and self.final:
+            if event.type() == QEvent.Type.FocusIn:
+                self._focused = True
+                self.btn_copy.show()
+            elif event.type() == QEvent.Type.FocusOut:
+                self._focused = False
+                if self._hover < 0.05:
+                    self.btn_copy.hide()
+                self.update()
+        return super().eventFilter(obj, event)
 
     # ------------------------------------------------------------------ animation
     def play_enter(self) -> None:
@@ -270,6 +320,7 @@ class HistoryCard(QFrame):
         self.update()
 
     def _on_theme(self, _t: Any) -> None:
+        self._refresh_icons()
         self.update()
 
     # ------------------------------------------------------------------ events
@@ -289,7 +340,8 @@ class HistoryCard(QFrame):
         self._hover_anim.setStartValue(self._hover)
         self._hover_anim.setEndValue(0.0)
         self._hover_anim.start()
-        self.btn_copy.hide()
+        if not self._focused:
+            self.btn_copy.hide()
         super().leaveEvent(event)
 
     @guarded
@@ -303,10 +355,14 @@ class HistoryCard(QFrame):
         bg = th.rgba("input_bg")
         hover_bg = th.rgba("hover_bg")
         fill = mix(bg, hover_bg, self._hover)
-        fill = mix(fill, th.rgba("accent_soft"), glow * 0.8)
-        border = mix(th.rgba("input_border"), th.rgba("accent_border"), max(self._hover * 0.6, glow))
-        if not self.final:
-            border = mix(border, th.rgba("input_border"), 0.4)
+        fill = mix(fill, th.rgba("hover_bg"), self._hover * 0.8)             # clearly stronger on hover
+        fill = mix(fill, th.rgba("accent_soft"), max(glow * 0.8, 0.0))
+        border = mix(th.rgba("input_border"), th.rgba("accent_border"), max(self._hover * 0.85, glow))
+        if self._focused:
+            border = mix(border, th.rgba("accent"), 0.7)
+        if not self.final:                                                   # the live card: cyan
+            fill = mix(fill, th.rgba("accent_soft"), 0.55)
+            border = th.rgba("accent_border")
         p.setBrush(qcolor(fill))
         p.setPen(qcolor(border))
         p.drawRoundedRect(rect, 12, 12)
@@ -333,6 +389,7 @@ class HistoryList(SmoothScrollArea):
         self._col.addStretch(1)
         self.setWidget(content)
         self._cards: list[HistoryCard] = []
+        self._query = ""
         self._partial: HistoryCard | None = None
         self._finals: list[str] = []
 
@@ -347,6 +404,12 @@ class HistoryList(SmoothScrollArea):
 
     def has_content(self) -> bool:
         return bool(self._cards) or self._partial is not None
+
+    def set_filter(self, query: str) -> None:
+        """Show only the cards whose text contains ``query`` (case-insensitive); empty = all."""
+        self._query = (query or "").strip().lower()
+        for card in self._cards:
+            card.setVisible(not self._query or self._query in card.text.lower())
 
     def _new_card(self, uid: int) -> HistoryCard:
         card = HistoryCard(uid, self.widget())
@@ -389,9 +452,13 @@ class HistoryList(SmoothScrollArea):
         card.play_settle()
         self._cards.append(card)
         self._finals.append(text)
+        if self._query:
+            card.setVisible(self._query in text.lower())
         while len(self._cards) > self.MAX_CARDS:
             old = self._cards.pop(0)
             self._finals.pop(0)
+            self._col.removeWidget(old)
+            old.hide()
             old.deleteLater()
         if not had:
             self.contentChanged.emit(True)
@@ -399,6 +466,7 @@ class HistoryList(SmoothScrollArea):
     def _drop_partial(self) -> None:
         if self._partial is not None:
             self._col.removeWidget(self._partial)
+            self._partial.hide()                      # deleteLater is deferred: never leave a ghost
             self._partial.deleteLater()
             self._partial = None
 
@@ -408,6 +476,7 @@ class HistoryList(SmoothScrollArea):
         self._drop_partial()
         for c in self._cards:
             self._col.removeWidget(c)
+            c.hide()
             c.deleteLater()
         self._cards.clear()
         self._finals.clear()

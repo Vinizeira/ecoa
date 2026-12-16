@@ -46,6 +46,27 @@ _TOKEN_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
 DEFAULT_ACCENT = "#22D3EE"   # neon cyan
 ALT_ACCENT = "#A855F7"       # electric purple
 
+def chevron_url(color_hex: str) -> str:
+    """``url(...)`` of a chevron-down SVG in ``color_hex`` for QSS ``image:`` (combo arrows).
+
+    QSS can only reference files, so one tiny SVG per colour is written to the cache folder
+    (``<ECOA_HOME>/cache``). Returns ``none`` if it cannot be written.
+    """
+    try:
+        from ecoa.config import APP_DIR
+        d = Path(APP_DIR) / "cache"
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"chevron-{color_hex.lstrip('#').upper()}.svg"
+        if not f.exists():
+            f.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" '
+                f'fill="none" stroke="{color_hex}" stroke-width="2.5" stroke-linecap="round" '
+                'stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>', encoding="utf-8")
+        return f'url("{f.as_posix()}")'
+    except Exception:  # noqa: BLE001 - cosmetic only
+        return "none"
+
+
 # --------------------------------------------------------------------------- scales
 # 8 pt grid: every spacing / size token is a multiple of 4 (half-step) or 8.
 SPACING = {"xxs": 4, "xs": 8, "sm": 12, "md": 16, "lg": 24, "xl": 32}
@@ -267,6 +288,7 @@ class Theme:
         """All ``{{token}}`` values for styles.qss."""
         t: dict[str, str] = {k: qss_color(v) for k, v in self.colors.items()}
         t["font_family"] = f'"{self.font_family}"'
+        t["chevron_down"] = chevron_url(to_hex(self.rgba("text_secondary")))
         for k, v in TYPE_SCALE.items():
             t[f"fs_{k}"] = f"{v}px"
         for k, v in RADII.items():

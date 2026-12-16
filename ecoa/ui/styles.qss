@@ -321,14 +321,12 @@ QComboBox::drop-down {
     subcontrol-position: center right;
 }
 
-/* CSS triangle: zero-size arrow drawn by its borders (no image asset needed). */
+/* Chevron: a tiny SVG written per colour by theme.chevron_url (the old border-triangle hack
+   rendered as a grey rectangle in Qt). */
 QComboBox::down-arrow {
-    image: none;
-    width: 0px;
-    height: 0px;
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-top: 6px solid {{text_secondary}};
+    image: {{chevron_down}};
+    width: 12px;
+    height: 12px;
     margin-right: {{sp_xs}};
 }
 
@@ -596,6 +594,74 @@ QLabel[role="caption"][tone="danger"] {
 
 QLabel[role="caption"][tone="warning"] {
     color: {{warning}};
+}
+
+/* ------------------------------------------------------------------ v3: review fixes */
+QPushButton[variant="neutral"] {
+    background: {{input_bg}};
+    color: {{text}};
+    border: 1px solid {{input_border}};
+}
+
+QPushButton[variant="neutral"]:hover {
+    background: {{hover_bg}};
+    border: 1px solid {{accent_border}};
+}
+
+QFrame[role="banner"] {
+    background: {{input_bg}};
+    border: 1px solid {{danger}};
+    border-radius: {{r_md}};
+}
+
+QFrame[role="banner"] QLabel {
+    color: {{text}};
+}
+
+/* "Copiar" on a history card */
+QPushButton[role="copy"] {
+    background: {{input_bg}};
+    color: {{text_secondary}};
+    border: 1px solid {{input_border}};
+    border-radius: 10px;
+    padding: 1px 8px;
+    min-height: 18px;
+    font-size: {{fs_caption}};
+    font-weight: 600;
+}
+
+QPushButton[role="copy"]:hover {
+    color: {{text}};
+    border: 1px solid {{accent_border}};
+    background: {{accent_soft}};
+}
+
+QLabel[role="muted"][live="true"] {
+    color: {{accent_text}};
+    font-weight: 700;
+}
+
+/* language chips: one hue per language */
+QLabel[role="chip"][tone="pt"] {
+    color: {{success}};
+    border: 1px solid {{success}};
+    background: {{input_bg}};
+}
+
+QLabel[role="chip"][tone="en"] {
+    color: {{accent_text}};
+    border: 1px solid {{accent_border}};
+    background: {{accent_soft}};
+}
+
+QLabel[role="chip"][tone="es"] {
+    color: {{warning}};
+    border: 1px solid {{warning}};
+    background: {{input_bg}};
+}
+
+QLineEdit {
+    min-height: 20px;
 }
 
 /* ------------------------------------------------------------------ progress bar (downloads) */

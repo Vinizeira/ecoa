@@ -98,10 +98,14 @@ _STATE_UI: dict[str, tuple[str, str]] = {
     "loading": ("loading", "Carregando modelo…"),
     "ready": ("ready", "Pronto para falar"),
     "listening": ("listening", "Ouvindo"),
-    "speaking": ("speaking", "Escutando você"),
+    "speaking": ("speaking", "Ouvindo"),
     "processing": ("processing", "Transcrevendo…"),
     "error": ("error", "Erro"),
 }
+
+#: short labels for the pill (one word, never a sentence)
+_PILL_LABEL = {"loading": "Carregando", "ready": "Pronto", "listening": "Ouvindo", "speaking": "Ouvindo",
+               "processing": "Transcrevendo", "error": "Erro"}
 
 #: preferences emitted by requestSettings (see module docstring)
 PREF_KEYS = ("model_size", "language", "opacity", "theme", "accent", "idle_unload_min",
@@ -140,6 +144,7 @@ class PremiumUI(QObject):
         self._state = "loading"
         self._model_ready = True
         self._progress: float | None = None
+        self._error_message = ""
         self._listening = False
         self._mode = str(getattr(cfg, "start_mode", "overlay") or "overlay").lower()
         view = str(self._settings.value("view", "focus") or "focus")
@@ -343,7 +348,10 @@ class PremiumUI(QObject):
         self.pill.sentence.commit_final(uid, text)
         self.dock.history.commit_final(uid, text, lang, ts)
         self.pill.set_has_text(bool(self.dock.history.last_final or self.pill.sentence.last_final))
-        if text:
+        if text and not self._listening:
+            # The happy "success" pose is for a finished dictation (pause / push-to-talk). While
+            # listening continuously, finals arrive every few seconds: stay on the open-eyed
+            # listening pose instead of flashing closed happy eyes all the time.
             self.pill.mascot.celebrate()
             self.dock.mascot.celebrate()
             self.dock.empty.mascot.celebrate()
@@ -382,6 +390,9 @@ class PremiumUI(QObject):
 
     @guarded
     def toast(self, msg: str, level: str = "info", ms: int = 2500) -> None:
+        if (str(level).lower() == "error" and self._state == "error" and self._visible
+                and self._view == "docked" and str(msg) in (self._error_message, "")):
+            return                                  # the banner / empty state already shows it once
         if self._visible:
             (self.dock if self._view == "docked" else self.pill).toast(str(msg), str(level or "info"), int(ms))
         elif self.tray is not None and str(level).lower() in ("warn", "warning", "error"):
@@ -564,7 +575,8 @@ class PremiumUI(QObject):
         tooltip = " · ".join(x for x in (message, detail) if x) or label
         self.dock.apply_state(dot_key, label=label, tooltip=tooltip, model_ready=model_ready,
                               progress=progress, message=message)
-        self.pill.apply_state(key, model_ready=model_ready, progress=progress)
+        pill_label = "Em espera" if (key == "ready" and not model_ready) else _PILL_LABEL.get(key, label)
+        self.pill.apply_state(key, label=pill_label, model_ready=model_ready, progress=progress)
         self.pill.setToolTip(label if not detail else f"{label} · {detail}")
 
         if model_name or switching_to:
@@ -580,8 +592,14 @@ class PremiumUI(QObject):
                     "loading": "warning", "error": "danger"}.get(key, "idle")
             self.tray.setIcon(self._tray_icon(role))
             self.tray.setToolTip(f"Ecoa — {label}" + (f"\n{message}" if message else ""))
-        if key == "error" and message and prev != "error":
-            self.toast(message, "error", 4000)
+        if key == "error":
+            self._error_message = message
+            if message and prev != "error" and not (self._visible and self._view == "docked"):
+                self.toast(message, "error", 4000)
+        elif prev == "error":                       # error wins while it lasts, never outlives it
+            self._error_message = ""
+            self.dock.toast_view.dismiss()
+            self.pill.toast_view.dismiss()
 
     def _refresh_menu(self) -> None:
         self._act_visible.setText(("Ocultar o Ecoa" if self._visible else "Mostrar o Ecoa")

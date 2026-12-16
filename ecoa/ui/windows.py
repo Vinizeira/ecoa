@@ -30,14 +30,12 @@ from .history import HistoryList, SmoothScrollArea  # noqa: F401  (SmoothScrollA
 from .mascot import MascotView
 from .settings_dialog import (  # noqa: F401  (re-exported for callers of the old module)
     ACCENT_SWATCHES,
-    LANGUAGES,
-    MODEL_SIZES,
-    MODEL_STEPS,
     SettingsDialog,
 )
 from .theme import current_theme
 from .ui_components import (
     QT_AVAILABLE,
+    ElidedLabel,
     GlassPanel,
     IconButton,
     StatusDot,
@@ -59,6 +57,7 @@ if QT_AVAILABLE:
         QFrame,
         QHBoxLayout,
         QLabel,
+        QLineEdit,
         QPushButton,
         QSizePolicy,
         QStackedLayout,
@@ -157,8 +156,9 @@ class FocusPill(QWidget):
     requestHide = pyqtSignal()
     requestContextMenu = pyqtSignal(object)      # QPoint (global)
 
-    WIDTH = 472        # glass width; 8 pt grid
+    WIDTH = 520        # glass width; 8 pt grid
     HEIGHT = 48
+    PEEK = 32          # transparent strip above the glass where Eco peeks out
 
     def __init__(self, settings: "QSettings | None" = None) -> None:
         require_qt()
@@ -182,28 +182,33 @@ class FocusPill(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(0, self.PEEK, 0, 0)
         self.panel = GlassPanel(self, radius=self.HEIGHT / 2, shadow_margin=SHADOW)
         outer.addWidget(self.panel)
 
         row = QHBoxLayout(self.panel)
-        row.setContentsMargins(SHADOW + 10, SHADOW + 6, SHADOW + 8, SHADOW + 6 + 2)
+        row.setContentsMargins(SHADOW + 14, SHADOW + 6, SHADOW + 8, SHADOW + 6 + 2)
         row.setSpacing(8)
-        self.mascot = MascotView(32, self.panel)
+        self.dot = StatusDot(self.panel, diameter=8)
+        self.dot.setFixedSize(16, 16)
         self.wave = WaveformVisualizer(18, self.panel, glow=False)
         self.wave.setFixedSize(64, 24)
         self.sentence = TranscriptionLabel(self.panel, single_line=True, font_px=14)
         self.sentence.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.hint = CompactHint(self.panel)
+        self.state_label = ElidedLabel("Carregando", self.panel, px=12)
+        self.state_label.setFixedWidth(72)
+        self.state_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_listen = IconButton("play", "Começar a ouvir", self.panel, size=32, icon_size=14,
                                      variant="primary")
         self.btn_dock = IconButton("dock", "Abrir a visão completa", self.panel, size=32, icon_size=18)
         self.btn_hide = IconButton("close", "Ocultar (reabra pela bandeja)", self.panel, size=28,
                                    icon_size=14)
-        row.addWidget(self.mascot)
+        row.addWidget(self.dot)
         row.addWidget(self.wave)
         row.addWidget(self.hint, 1)
         row.addWidget(self.sentence, 1)
+        row.addWidget(self.state_label)
         row.addWidget(self.btn_listen)
         row.addWidget(self.btn_dock)
         row.addWidget(self.btn_hide)
@@ -213,7 +218,12 @@ class FocusPill(QWidget):
         self.btn_hide.clicked.connect(lambda *_: self.requestHide.emit())
 
         self.toast_view = Toast(self.panel)
-        self.setFixedSize(self.WIDTH + 2 * SHADOW, self.HEIGHT + 2 * SHADOW + 2)
+        self.setFixedSize(self.WIDTH + 2 * SHADOW, self.PEEK + self.HEIGHT + 2 * SHADOW + 2)
+        # Eco peeks over the top-left edge of the glass at a readable size (56 px). A child of
+        # the window (not the panel) so it can overlap the strip above the glass.
+        self.mascot = MascotView(56, self, idle_pose="peek", halo=False)
+        self.mascot.move(SHADOW + 14, self.PEEK + SHADOW - 44)
+        self.mascot.raise_()
         self._restore_position()
 
     # ------------------------------------------------------------------ API
@@ -231,10 +241,15 @@ class FocusPill(QWidget):
         self.sentence.setVisible(show)
         self.hint.setVisible(not show)
 
-    def apply_state(self, key: str, *, model_ready: bool = True, progress: float | None = None) -> None:
+    def apply_state(self, key: str, *, label: str = "", model_ready: bool = True,
+                    progress: float | None = None) -> None:
         self._state = key
+        self.dot.set_state(key if key in ("loading", "ready", "listening", "speaking", "processing",
+                                          "error") else "ready")
+        self.state_label.setText(label)
         self.hint.set_state(key, model_ready=model_ready, progress=progress)
         self.mascot.apply_app_state(key)
+        self.mascot.set_standby(key == "ready" and not model_ready)
         self._sync_text()
 
     def toast(self, msg: str, level: str = "info", ms: int = 2500) -> None:
@@ -318,6 +333,34 @@ _ALLOWED_EDGES = {
 }
 
 
+class GripHint(QWidget):
+    """A 32x4 rounded handle at the top-centre of a floating window (subtle 'you can move me')."""
+
+    def __init__(self, parent: "QWidget") -> None:
+        require_qt()
+        super().__init__(parent)
+        self.setFixedSize(32, 4)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def reposition(self) -> None:
+        par = self.parentWidget()
+        if par is not None and isinstance(par, GlassPanel):
+            g = par.glass_rect()
+            self.move(int(g.center().x() - self.width() / 2), int(g.top() + 6))
+            self.raise_()
+
+    @guarded
+    def paintEvent(self, _event: Any) -> None:  # noqa: N802
+        from PyQt6.QtGui import QPainter
+        from .ui_components import qcolor
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor(current_theme().rgba("text_muted"), 110))
+        p.drawRoundedRect(QRectF(self.rect()), 2, 2)
+        p.end()
+
+
 class DockedWindow(QWidget):
     """Full mode: glass window with the whole history; movable, dockable and resizable."""
 
@@ -353,6 +396,7 @@ class DockedWindow(QWidget):
         self._backdrop_wanted = False
         self._backdrop_tried = False
         self._has_content = False
+        self._compact = False
         self._margin = SHADOW + 4
 
         self.setObjectName("DockedWindow")
@@ -390,7 +434,7 @@ class DockedWindow(QWidget):
         self._root.setSpacing(12)
         self._apply_margins()
 
-        # Header: mascot + title/status on the left, controls on the right.
+        # Header: mascot + title/status on the left, a few controls on the right (rest in "more").
         self.header = QWidget(self.panel)
         self.header.setObjectName("DockHeader")
         header = QHBoxLayout(self.header)
@@ -404,8 +448,7 @@ class DockedWindow(QWidget):
         state_row.setSpacing(6)
         self.dot = StatusDot(self.header, diameter=8)
         self.dot.setFixedSize(16, 16)
-        self.state_label = _set_role(QLabel("Carregando…"), "caption")
-        self.state_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.state_label = ElidedLabel("Carregando", self.header, px=12)
         state_row.addWidget(self.dot)
         state_row.addWidget(self.state_label, 1)
         titles.addWidget(self.title)
@@ -415,24 +458,36 @@ class DockedWindow(QWidget):
         self.btn_listen = IconButton("play", "Começar a ouvir", self.header, size=36, icon_size=16,
                                      variant="primary")
         self.btn_copy = IconButton("copy", "Copiar o último trecho", self.header)
-        self.btn_clear = IconButton("clear", "Limpar o histórico", self.header)
-        self.btn_pin = IconButton("pin", "Posição da janela", self.header)
-        self.btn_focus = IconButton("focus", "Voltar para a pílula", self.header)
         self.btn_settings = IconButton("settings", "Configurações (Ctrl+,)", self.header)
+        self.btn_more = IconButton("more", "Mais opções (posição, pílula, limpar…)", self.header)
         self.btn_close = IconButton("close", "Ocultar (reabra pela bandeja)", self.header)
-        for b in (self.btn_listen, self.btn_copy, self.btn_clear, self.btn_pin, self.btn_focus,
-                  self.btn_settings, self.btn_close):
+        for b in (self.btn_listen, self.btn_copy, self.btn_settings, self.btn_more, self.btn_close):
             header.addWidget(b)
         self._root.addWidget(self.header)
 
         self.btn_listen.clicked.connect(lambda *_: self.requestToggleListen.emit())
         self.btn_copy.clicked.connect(lambda *_: self.requestCopy.emit())
-        self.btn_clear.clicked.connect(lambda *_: self.requestClear.emit())
-        self.btn_pin.clicked.connect(lambda *_: self.requestPositionMenu.emit(
-            self.btn_pin.mapToGlobal(QPoint(0, self.btn_pin.height() + 4))))
-        self.btn_focus.clicked.connect(lambda *_: self.requestFocusView.emit())
+        self.btn_more.clicked.connect(lambda *_: self.requestContextMenu.emit(
+            self.btn_more.mapToGlobal(QPoint(0, self.btn_more.height() + 4))))
         self.btn_settings.clicked.connect(lambda *_: self.requestSettings.emit())
         self.btn_close.clicked.connect(lambda *_: self.requestHide.emit())
+
+        # Error banner (only when there is history; the empty state carries the message itself).
+        self.banner = _set_role(QFrame(self.panel), "banner")
+        bl = QHBoxLayout(self.banner)
+        bl.setContentsMargins(12, 8, 8, 8)
+        bl.setSpacing(8)
+        self.banner_text = QLabel("")
+        self.banner_text.setWordWrap(True)
+        self.banner_retry = QPushButton("Tentar de novo")
+        self.banner_retry.setProperty("variant", "ghost")
+        self.banner_retry.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.banner_retry.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.banner_retry.clicked.connect(lambda *_: self.requestToggleListen.emit())
+        bl.addWidget(self.banner_text, 1)
+        bl.addWidget(self.banner_retry)
+        self.banner.hide()
+        self._root.addWidget(self.banner)
 
         self.wave = WaveformVisualizer(40, self.panel)
         self.wave.setFixedHeight(44)
@@ -442,16 +497,24 @@ class DockedWindow(QWidget):
         sep.setFixedHeight(1)
         self._root.addWidget(sep)
 
+        self.search = QLineEdit(self.panel)
+        self.search.setPlaceholderText("Buscar no histórico…")
+        self.search.setClearButtonEnabled(True)
+        self.search.setAccessibleName("Buscar no histórico")
+        self.search.hide()
+        self._root.addWidget(self.search)
+
         # Body: empty state until there is history.
         body = QWidget(self.panel)
         self._stack = QStackedLayout(body)
         self._stack.setContentsMargins(0, 0, 0, 0)
-        self.empty = EmptyState(body)
+        self.empty = EmptyState(body, mascot_size=144)
         self.history = HistoryList(body)
         self._stack.addWidget(self.empty)
         self._stack.addWidget(self.history)
         self._stack.setCurrentWidget(self.empty)
         self.history.contentChanged.connect(self._on_content)
+        self.search.textChanged.connect(self.history.set_filter)
         self.empty.requestToggleListen.connect(self.requestToggleListen.emit)
         self._root.addWidget(body, 1)
 
@@ -463,8 +526,9 @@ class DockedWindow(QWidget):
         self.mode_chip.clicked.connect(lambda *_: self.requestToggleMode.emit())
         self.lang_chip = _set_role(QLabel("AUTO"), "chip", tone="neutral")
         self.lang_chip.setToolTip("Idioma detectado")
-        self.latency = _set_role(QLabel("—"), "muted")
+        self.latency = _set_role(QLabel(""), "muted")
         self.latency.setToolTip("Tempo do fim da fala até o texto")
+        self.latency.hide()                    # nothing to show until the first final
         self.model_chip = _set_role(QLabel("—"), "chip", tone="neutral")
         self.model_chip.setToolTip("Modelo ativo")
         footer.addWidget(self.mode_chip)
@@ -475,6 +539,9 @@ class DockedWindow(QWidget):
         self._root.addLayout(footer)
 
         self.toast_view = Toast(self.panel)
+        # Subtle "this window floats" cue: a small grab handle on the top edge.
+        self.grip_hint = GripHint(self.panel)
+        self.grip_hint.hide()
         self._on_content(False)
 
     def _apply_margins(self) -> None:
@@ -522,8 +589,9 @@ class DockedWindow(QWidget):
 
     def set_latency(self, ms: float) -> None:
         if ms <= 0:
-            self.latency.setText("—")
+            self.latency.hide()
             return
+        self.latency.show()
         self.latency.setText(f"{ms:,.0f} ms" if ms < 10_000 else f"{ms / 1000:.1f} s")
 
     def set_language(self, lang: str | None) -> None:
@@ -540,8 +608,15 @@ class DockedWindow(QWidget):
         self.state_label.setText(label)
         self.state_label.setToolTip(tooltip)
         self.mascot.apply_app_state(key)
-        self.empty.mascot.apply_app_state(key)
+        self.mascot.set_standby(key == "ready" and not model_ready)
         self.empty.set_state(key, model_ready=model_ready, message=message, progress=progress)
+        self._state_key = key
+        self.banner_text.setText(message or "Algo deu errado.")
+        self._sync_banner()
+
+    def _sync_banner(self) -> None:
+        # Error wins: the banner (history view) / empty state (no history) is the one place it shows.
+        self.banner.setVisible(getattr(self, "_state_key", "") == "error" and self._has_content)
 
     def set_shortcut_hint(self, combo: str) -> None:
         self.empty.set_shortcut(combo)
@@ -556,8 +631,11 @@ class DockedWindow(QWidget):
         self._has_content = bool(has)
         self._stack.setCurrentWidget(self.history if has else self.empty)
         self.mascot.setVisible(bool(has))        # the big mascot of the empty state replaces it
-        self.btn_copy.setEnabled(bool(has))
-        self.btn_clear.setEnabled(bool(has))
+        self.btn_copy.setVisible(bool(has) and not self._compact)
+        self.search.setVisible(bool(has))
+        if not has:
+            self.search.clear()
+        self._sync_banner()
 
     # ------------------------------------------------------------------ native backdrop
     def set_native_backdrop(self, wanted: bool) -> None:
@@ -650,9 +728,11 @@ class DockedWindow(QWidget):
     # ------------------------------------------------------------------ responsive layout
     def _update_responsive(self) -> None:
         compact = self.panel.glass_rect().width() < self.COMPACT_BELOW
-        self.btn_copy.setVisible(not compact)
-        self.btn_clear.setVisible(not compact)
+        self._compact = compact
+        self.btn_copy.setVisible(self._has_content and not compact)
         self.lang_chip.setVisible(not compact)
+        self.grip_hint.setVisible(self._anchor == "float")
+        self.grip_hint.reposition()
 
     # ------------------------------------------------------------------ drag / resize
     def _edges_at(self, pos: "QPoint") -> int:
@@ -802,6 +882,11 @@ class DockedWindow(QWidget):
     def contextMenuEvent(self, event: Any) -> None:  # noqa: N802
         self.requestContextMenu.emit(event.globalPos())
         event.accept()
+
+    @guarded
+    def resizeEvent(self, event: Any) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.grip_hint.reposition()
 
     @guarded
     def closeEvent(self, event: Any) -> None:  # noqa: N802
