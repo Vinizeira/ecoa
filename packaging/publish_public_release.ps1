@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Copies a release from the private repo to the public releases-only repo.
+  Copies a release from the source repo (Vinizeira/ecoa) to the releases-only repo the updater reads.
 .DESCRIPTION
   Downloads Ecoa-Setup-<version>.exe from the private release, verifies its sha256 against the
   digest GitHub reports for that asset, and creates the same release (tag, notes, asset) in the
