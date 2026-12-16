@@ -195,6 +195,26 @@ def test_overlay_mode_types_nothing() -> None:
     assert overlay == [SCRIPT[1]] and field.text == ""
 
 
+def test_slow_partials_are_paced_but_finals_never_skipped() -> None:
+    orch, field, overlay = _build(mode="overlay")
+    model = _FakeModel(SCRIPT)
+    real = model.transcribe
+    model.transcribe = lambda seg, prompt=None: (time.sleep(0.3), real(seg, prompt))[1]
+    orch.transcriber = model
+    partials: list[float] = []
+    orch.bridge.transcript.connect(lambda ev: None if ev.is_final else partials.append(time.monotonic()),
+                                   type=__import__("PyQt6.QtCore", fromlist=["Qt"]).Qt.ConnectionType.DirectConnection)
+    orch._ready.set()
+    threading.Thread(target=orch._inference_loop, daemon=True).start()
+    for _ in range(12):                                      # a partial every 100 ms, each costs 300 ms
+        orch.segment_q.put(_seg(1, False))
+        time.sleep(0.1)
+    orch.segment_q.put(_seg(1, True))
+    _drain(orch, field, 1, overlay)
+    assert overlay == [SCRIPT[1]]
+    assert all(b - a >= 0.55 for a, b in zip(partials, partials[1:])), partials   # rests ~as long as it ran
+
+
 if __name__ == "__main__":
     test_no_final_lost_while_model_is_loading()
     test_typed_text_equals_overlay_and_never_types_partials()
