@@ -12,6 +12,10 @@
   <img src="https://img.shields.io/badge/Status-In%20Development-yellow?style=for-the-badge" alt="Status: In Development" />
 </p>
 
+<p align="center">
+  <img src="docs/images/readme-hero.png" alt="Ecoa voice dictation for Windows" width="100%">
+</p>
+
 ---
 
 ## 📌 About the Project
@@ -20,9 +24,17 @@ Ecoa is a Windows-first voice dictation desktop app built with Python and PyQt6.
 
 All audio and dictation data stay on the PC. History and configuration are stored locally, and optional AI cleanup sends only final transcript text to Claude when explicitly enabled.
 
+<p align="center">
+  <img src="docs/images/readme-how-it-works.png" alt="How Ecoa captures, transcribes, and inserts voice dictation" width="100%">
+</p>
+
 ---
 
 ## 🚀 Features
+
+<p align="center">
+  <img src="docs/images/readme-modes.png" alt="Ecoa overlay and typing modes" width="100%">
+</p>
 
 - 🪟 **Overlay and typing modes:** show live transcripts in Ecoa or inject final text into the application with keyboard focus.
 - 🧲 **Tray-first operation:** start hidden with `--background`; the tray keeps Ecoa running without loading a speech model until it is needed.
@@ -42,6 +54,22 @@ All audio and dictation data stay on the PC. History and configuration are store
 - 🐧 Linux and macOS support.
 - 🪟 Per-app dictation profiles.
 - 🔏 Signed installers and updates.
+
+---
+
+## 📸 Screenshots
+
+<p align="center">
+  <img src="docs/images/readme-screens.png" alt="Ecoa desktop interface screenshots" width="100%">
+</p>
+
+---
+
+## 🦇 Meet Eco
+
+<p align="center">
+  <img src="docs/images/readme-mascot.png" alt="Eco, the Ecoa bat mascot in idle, listening, speaking, processing, success, error, and sleeping states" width="100%">
+</p>
 
 ---
 
@@ -199,6 +227,10 @@ python -m compileall -q ecoa run.py tests
 ---
 
 ## 🔒 Privacy
+
+<p align="center">
+  <img src="docs/images/readme-privacy.png" alt="Ecoa local-first privacy: audio stays on your PC" width="100%">
+</p>
 
 Ecoa transcribes and stores dictation locally. Microphone audio never leaves the PC during normal transcription.
 
