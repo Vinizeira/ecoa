@@ -46,6 +46,7 @@ class ModelConfig:
     cpu_threads: int = 0               # 0 = let CTranslate2 decide
     use_internal_vad: bool = True      # faster-whisper's bundled Silero VAD on each segment
     initial_prompt: str | None = "Ecoa."  # custom vocabulary / style hint
+    idle_unload_min: int = 10          # free the model after N idle minutes (0 = never)
 
 
 @dataclass
@@ -56,6 +57,7 @@ class UIConfig:
     font_family: str = "Segoe UI"
     font_size: int = 13
     start_mode: str = "overlay"        # "overlay" | "typing"
+    native_backdrop: bool = False      # experimental Windows acrylic behind the docked window
 
 
 @dataclass
@@ -63,7 +65,7 @@ class HotkeyConfig:
     push_to_talk: str = "<ctrl>+<alt>+<space>"   # hold-to-talk (typing mode)
     toggle_listen: str = "<ctrl>+<alt>+l"        # start/stop continuous listening
     toggle_mode: str = "<ctrl>+<alt>+m"          # overlay <-> typing
-    toggle_visibility: str = "<ctrl>+<alt>+h"
+    toggle_visibility: str = "<ctrl>+<alt>+e"    # show / hide the window (tray-first)
     typing_method: str = "paste"                  # "paste" (clipboard, fast) | "type" (keystrokes)
 
 
@@ -90,8 +92,14 @@ class AppConfig:
                             setattr(sub, k, v)
             except (OSError, ValueError) as exc:  # corrupt config must never block startup
                 print(f"[config] ignoring invalid {path}: {exc}")
+        cfg._migrate()
         cfg._apply_env()
         return cfg
+
+    def _migrate(self) -> None:
+        """Upgrade values written by older versions."""
+        if self.hotkeys.toggle_visibility == "<ctrl>+<alt>+h":     # old default -> new default
+            self.hotkeys.toggle_visibility = HotkeyConfig().toggle_visibility
 
     def save(self) -> None:
         APP_DIR.mkdir(parents=True, exist_ok=True)

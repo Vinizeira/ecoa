@@ -96,6 +96,29 @@ class HotkeyManager:
         # (e.g. Key.space canonicalises to a vk-based KeyCode).
         self._listener = _kb.Listener(on_press=self._on_press, on_release=self._on_release)
         self._listener.daemon = True
+        self._apply_config()
+        self._listener.start()
+        log.info("hotkeys active: ptt=%s %s", self.cfg.push_to_talk,
+                 {a: getattr(self.cfg, a) for a in self._toggle_keys})
+
+    def reload(self) -> None:
+        """Re-read ``self.cfg`` and re-register every combo live (no listener restart).
+
+        Called after the user edits shortcuts in Settings. A held push-to-talk is
+        released first so recording cannot get stuck on the old combo.
+        """
+        if self._listener is None:
+            return
+        with self._lock:
+            fire_release = self._ptt_active
+            self._ptt_active = False
+        if fire_release:
+            self._fire("ptt_release")
+        self._apply_config()
+        log.info("hotkeys re-registered: ptt=%s %s", self.cfg.push_to_talk,
+                 {a: getattr(self.cfg, a) for a in self._toggle_keys})
+
+    def _apply_config(self) -> None:
         with self._lock:
             self._ptt_keys = self._parse(self.cfg.push_to_talk, "push_to_talk")
             self._toggle_keys = {}
@@ -106,9 +129,6 @@ class HotkeyManager:
             self._toggle_armed = {a: True for a in self._toggle_keys}
             self._pressed.clear()
             self._ptt_active = False
-        self._listener.start()
-        log.info("hotkeys active: ptt=%s %s", self.cfg.push_to_talk,
-                 {a: getattr(self.cfg, a) for a in self._toggle_keys})
 
     def stop(self) -> None:
         """Stop the listener. A held push-to-talk is released so recording cannot get stuck."""
@@ -217,3 +237,85 @@ def _normalize(key: Any) -> Any:
             return _kb.KeyCode.from_char(chr(ord(char) + 96))
         return _kb.KeyCode.from_char(char.lower())
     return key
+
+
+# ===================================================================== pure helpers (no pynput)
+# Used by the Settings recorder: they work without a keyboard backend so the UI can
+# validate a combo the user just pressed before it is ever registered.
+_MODS = {"<ctrl>": "Ctrl", "<alt>": "Alt", "<shift>": "Shift", "<cmd>": "Win"}
+_MOD_ORDER = ("<ctrl>", "<alt>", "<shift>", "<cmd>")
+_KEY_LABELS = {"<space>": "Espaço", "<enter>": "Enter", "<esc>": "Esc", "<tab>": "Tab",
+               "<backspace>": "Backspace", "<delete>": "Delete", "<up>": "↑", "<down>": "↓",
+               "<left>": "←", "<right>": "→", "<home>": "Home", "<end>": "End",
+               "<page_up>": "PgUp", "<page_down>": "PgDn", "<insert>": "Insert"}
+#: Combos Windows (or nearly every app) owns: registering them would fight the system.
+RESERVED_COMBOS = frozenset({
+    "<ctrl>+<alt>+<delete>", "<alt>+<tab>", "<alt>+<f4>", "<ctrl>+<esc>", "<alt>+<esc>",
+    "<cmd>+l", "<cmd>+d", "<cmd>+r", "<cmd>+e", "<cmd>+<tab>", "<ctrl>+<shift>+<esc>",
+})
+#: Single letters that nearly every app binds to Ctrl+<letter> (copy, paste, find...).
+_COMMON_CTRL_LETTERS = frozenset("acvxzyfsnopwtrelqdbiugkhjm")
+
+
+def split_combo(combo: str) -> tuple[list[str], str]:
+    """``'<ctrl>+<alt>+l'`` -> (``['<ctrl>', '<alt>']``, ``'l'``). Key is '' if there is none."""
+    parts = [p.strip().lower() for p in (combo or "").split("+") if p.strip()]
+    mods = [m for m in _MOD_ORDER if m in parts]
+    keys = [p for p in parts if p not in _MODS]
+    return mods, (keys[0] if keys else "")
+
+
+def combo_labels(combo: str) -> list[str]:
+    """Human labels for keycap chips: ``['Ctrl', 'Alt', 'L']``."""
+    mods, key = split_combo(combo)
+    labels = [_MODS[m] for m in mods]
+    if key:
+        labels.append(_KEY_LABELS.get(key, key.strip("<>").upper() if key.startswith("<") else key.upper()))
+    return labels
+
+
+def format_combo(combo: str) -> str:
+    """``'<ctrl>+<alt>+e'`` -> ``'Ctrl+Alt+E'``."""
+    return "+".join(combo_labels(combo))
+
+
+def canonical_combo(combo: str) -> str:
+    mods, key = split_combo(combo)
+    return "+".join(mods + ([key] if key else []))
+
+
+def validate_combo(combo: str, label: str, others: dict[str, str]) -> tuple[str | None, str | None]:
+    """Check a recorded combo. Returns ``(error, warning)``; ``error`` blocks saving.
+
+    * rejects empty / modifier-only / single-key combos (they would hijack typing),
+    * rejects Shift+<key> without Ctrl/Alt/Win (types capital letters),
+    * rejects combos reserved by Windows,
+    * rejects a combo already used by another Ecoa action (or nested inside one),
+    * *warns* when there is no Alt/Win: Ctrl+<letter> collides with common app shortcuts.
+    """
+    mods, key = split_combo(combo)
+    if not key:
+        return "Escolha uma tecla além dos modificadores (Ctrl, Alt…).", None
+    if not mods:
+        return "Um atalho precisa de pelo menos um modificador (Ctrl, Alt ou Win).", None
+    if not ({"<ctrl>", "<alt>", "<cmd>"} & set(mods)):
+        return "Use Ctrl, Alt ou Win junto com a tecla (Shift sozinho digitaria letras).", None
+    canon = canonical_combo(combo)
+    if canon in RESERVED_COMBOS:
+        return f"{format_combo(canon)} é reservado pelo Windows.", None
+    mine = set(mods) | {key}
+    for other_label, other in others.items():
+        if not other:
+            continue
+        theirs = set(split_combo(other)[0]) | {split_combo(other)[1]}
+        if canonical_combo(other) == canon:
+            return f"Esse atalho já é usado em “{other_label}”.", None
+        if mine < theirs or theirs < mine:
+            return f"Conflita com “{other_label}” ({format_combo(other)}): um contém o outro.", None
+    warning = None
+    if "<alt>" not in mods and "<cmd>" not in mods:
+        common = key in _COMMON_CTRL_LETTERS and "<ctrl>" in mods and "<shift>" not in mods
+        warning = (f"{format_combo(canon)} é usado por muitos apps"
+                   + (" (copiar, colar, buscar…)" if common else "")
+                   + ". Incluir Alt evita conflitos.")
+    return None, warning
