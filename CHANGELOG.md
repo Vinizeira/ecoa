@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.7 - 2026-12-16
+
+### Changed
+- **Island pill:** the compact pill no longer floats on screen all the time. It appears at the
+  top center when you dictate (or while the model loads), shows the text as you speak, shows
+  the result for a moment and then hides. Drag either side to make it as wide as you like
+  (remembered); "Restaurar tamanho padrão da pílula" in the tray menu resets it.
+- **Faster:** live text updates every 0.4 s while you speak and the final text arrives sooner
+  (on an RTX 4060: push-to-talk end-of-speech to final 837 → 610 ms, first partial 1.2 → 0.6 s).
+  A sentence now ends after 0.5 s of silence (was 0.7 s). Automatic language detection runs while
+  you speak instead of on the final.
+
+### Fixed
+- Changing a shortcut in Settings no longer "freezes": the global shortcuts pause while a new
+  one is being recorded, and keys Ecoa can't use say so ("Tecla não suportada").
+
 ## 0.1.6 - 2026-12-16
 
 ### Changed
