@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.6 - 2026-12-16
 
 ### Changed
 - Ecoa is now open source under the GNU GPL v3.0 (previously MIT), matching the license of its
