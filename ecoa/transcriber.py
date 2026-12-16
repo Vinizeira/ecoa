@@ -1,5 +1,5 @@
 """
-Speech-to-text inference for WhisperFlow, built on faster-whisper (CTranslate2).
+Speech-to-text inference for Ecoa, built on faster-whisper (CTranslate2).
 
 Responsibilities:
 
@@ -37,8 +37,8 @@ from typing import Any
 
 import numpy as np
 
-from whisperflow.config import ModelConfig
-from whisperflow.events import AppState, AudioSegment, StatusEvent, TranscriptEvent
+from ecoa.config import ModelConfig
+from ecoa.events import AppState, AudioSegment, StatusEvent, TranscriptEvent
 
 logger = logging.getLogger(__name__)
 

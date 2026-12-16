@@ -1,5 +1,5 @@
 """
-Premium floating overlay for WhisperFlow (PyQt6).
+Premium floating overlay for Ecoa (PyQt6).
 
 The overlay is a frameless, translucent, always-on-top "card" that shows:
 
@@ -38,8 +38,8 @@ import time
 from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:  # type hints only: keeps this module importable without numpy
-    from whisperflow.config import UIConfig
-    from whisperflow.events import StatusEvent, TranscriptEvent
+    from ecoa.config import UIConfig
+    from ecoa.events import StatusEvent, TranscriptEvent
 
 log = logging.getLogger(__name__)
 
@@ -128,21 +128,21 @@ TEXT_PLACEHOLDER: _RGB = (98, 98, 110)
 
 #: state value -> (label, colour, animated)
 _STATE_STYLE: dict[str, tuple[str, _RGB, bool]] = {
-    "loading": ("Loading", GREY, True),
-    "ready": ("Ready", GREEN, False),
-    "listening": ("Listening", RED, True),
-    "speaking": ("Speaking", AMBER, True),
-    "processing": ("Processing", AMBER, True),
-    "error": ("Error", RED, False),
+    "loading": ("Carregando", GREY, True),
+    "ready": ("Pronto", GREEN, False),
+    "listening": ("Ouvindo", RED, True),
+    "speaking": ("Falando", AMBER, True),
+    "processing": ("Processando", AMBER, True),
+    "error": ("Erro", RED, False),
 }
 
 _DEFAULT_PLACEHOLDER: dict[str, str] = {
-    "loading": "Loading speech model…",
-    "ready": "Ready. Start listening to dictate.",
-    "listening": "Listening…",
-    "speaking": "Listening…",
-    "processing": "Transcribing…",
-    "error": "Something went wrong.",
+    "loading": "Carregando o modelo de voz…",
+    "ready": "Pronto. Comece a ouvir para ditar.",
+    "listening": "Ouvindo…",
+    "speaking": "Ouvindo…",
+    "processing": "Transcrevendo…",
+    "error": "Algo deu errado.",
 }
 
 _TOAST_COLORS: dict[str, _RGB] = {"info": BLUE, "warn": AMBER, "warning": AMBER, "error": RED}
@@ -151,7 +151,7 @@ SHADOW = 14          # px of transparent margin around the card used for the sof
 RADIUS = 18.0        # card corner radius
 COMPACT_WIDTH = 250  # card width in compact mode (pill + meter)
 
-_SETTINGS_ORG = "WhisperFlow"
+_SETTINGS_ORG = "Ecoa"
 _SETTINGS_APP = "Overlay"
 
 
@@ -235,7 +235,7 @@ class StatusPill(QWidget):
     def sizeHint(self) -> "QSize":  # noqa: N802 - Qt naming
         fm = QFontMetrics(self._font)
         # Reserve width for the widest "Loading 100%" style label so the pill does not jitter.
-        text_w = max(fm.horizontalAdvance(self._label), fm.horizontalAdvance("Processing"))
+        text_w = max(fm.horizontalAdvance(self._label), fm.horizontalAdvance("Processando"))
         return QSize(12 + 8 + 8 + text_w + 14, max(24, fm.height() + 10))
 
     def minimumSizeHint(self) -> "QSize":  # noqa: N802
@@ -671,7 +671,7 @@ class OverlayGUI(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setWindowTitle("WhisperFlow")
+        self.setWindowTitle("Ecoa")
 
         self._font = QFont(getattr(cfg, "font_family", "Segoe UI"), int(getattr(cfg, "font_size", 13)))
         self._build_ui()
@@ -753,7 +753,7 @@ class OverlayGUI(QWidget):
         self._act_copy.triggered.connect(lambda *_: self.requestCopyLast.emit())
         self._act_clear = QAction("Clear", self)
         self._act_clear.triggered.connect(lambda *_: self._on_clear())
-        self._act_quit = QAction("Quit WhisperFlow", self)
+        self._act_quit = QAction("Quit Ecoa", self)
         self._act_quit.triggered.connect(lambda *_: self.requestQuit.emit())
 
         menu_style = (
@@ -784,7 +784,7 @@ class OverlayGUI(QWidget):
             return
         self._tray = QSystemTrayIcon(self._icon_for(GREY), self)
         self._tray.setContextMenu(self._tray_menu)
-        self._tray.setToolTip("WhisperFlow — loading")
+        self._tray.setToolTip("Ecoa — loading")
         self._tray.activated.connect(self._on_tray_activated)
         self._tray.show()
 
@@ -892,7 +892,7 @@ class OverlayGUI(QWidget):
         self._view.set_placeholder(message or _DEFAULT_PLACEHOLDER.get(key, ""))
         if self._tray is not None:
             self._tray.setIcon(self._icon_for(rgb))
-            self._tray.setToolTip(f"WhisperFlow — {label}" + (f"\n{message}" if message else ""))
+            self._tray.setToolTip(f"Ecoa — {label}" + (f"\n{message}" if message else ""))
         if key == "error" and message:
             self.toast(message, "error", 4000)
 
@@ -1034,16 +1034,16 @@ def _demo() -> int:  # pragma: no cover - interactive
         print(f"PyQt6 not installed ({_QT_IMPORT_ERROR}); cannot run the overlay demo.")
         return 1
 
-    # Allow `py whisperflow/gui.py` as well as `py -m whisperflow.gui`.
+    # Allow `py ecoa/gui.py` as well as `py -m ecoa.gui`.
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     try:
-        from whisperflow.config import UIConfig as _UIConfig
+        from ecoa.config import UIConfig as _UIConfig
         cfg: Any = _UIConfig()
     except Exception:  # noqa: BLE001
         cfg = SimpleNamespace(opacity=0.88, width=560, max_lines=6, font_family="Segoe UI",
                               font_size=13, start_mode="overlay")
     try:  # events needs numpy; fall back to look-alike objects so the demo always runs
-        from whisperflow.events import AppState, StatusEvent as _SE, TranscriptEvent as _TE
+        from ecoa.events import AppState, StatusEvent as _SE, TranscriptEvent as _TE
 
         def status(state: str, message: str = "", progress: float | None = None) -> Any:
             return _SE(AppState(state), message, "small · int8 · cpu", progress)
@@ -1070,7 +1070,7 @@ def _demo() -> int:  # pragma: no cover - interactive
     gui.show()
 
     sentences = [
-        "WhisperFlow turns your voice into text in real time.",
+        "Ecoa turns your voice into text in real time.",
         "Partials appear in grey while you are still speaking.",
         "When you pause, the final text is committed in white.",
         "Everything runs locally, so nothing leaves your machine.",

@@ -1,4 +1,4 @@
-# WhisperFlow — tested target: Python 3.10–3.12 (faster-whisper/ctranslate2 wheels)
+# Ecoa — tested target: Python 3.10–3.12 (faster-whisper/ctranslate2 wheels)
 PyQt6>=6.5
 sounddevice>=0.4.6          # PortAudio is bundled in the Windows/macOS wheels; Linux: apt install libportaudio2
 numpy>=1.24

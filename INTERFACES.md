@@ -1,11 +1,11 @@
-# WhisperFlow — module contract (source of truth for all workers)
+# Ecoa — module contract (source of truth for all workers)
 
-Package layout (`whisperflow/`), Python 3.10+, `from __future__ import annotations` in every file.
-Every module imports only stdlib, its own third-party deps, and `whisperflow.config` /
-`whisperflow.events`. **No module imports another feature module** — `main.py` wires them.
+Package layout (`ecoa/`), Python 3.10+, `from __future__ import annotations` in every file.
+Every module imports only stdlib, its own third-party deps, and `ecoa.config` /
+`ecoa.events`. **No module imports another feature module** — `main.py` wires them.
 
 ```
-whisperflow/
+ecoa/
   __init__.py        (coordinator)
   config.py          (coordinator, DONE)  AppConfig / AudioConfig / ModelConfig / UIConfig / HotkeyConfig
   events.py          (coordinator, DONE)  shared dataclasses below
@@ -33,7 +33,7 @@ main.py / run.py     (coordinator) thin launcher
 ```
 All cross-thread calls into the GUI go through Qt signals; never touch widgets off the GUI thread.
 
-## Shared types — `whisperflow/events.py`
+## Shared types — `ecoa/events.py`
 See the file. `AudioSegment`, `TranscriptEvent`, `AppState`, `StatusEvent`.
 
 ## Class contracts

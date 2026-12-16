@@ -1,5 +1,5 @@
 """
-Global hotkeys for WhisperFlow, built on a single ``pynput.keyboard.Listener``.
+Global hotkeys for Ecoa, built on a single ``pynput.keyboard.Listener``.
 
 Why one Listener instead of ``keyboard.GlobalHotKeys``: push-to-talk needs to
 know when the combo is *released*, which GlobalHotKeys does not report. Running
@@ -39,7 +39,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from whisperflow.config import HotkeyConfig
+from ecoa.config import HotkeyConfig
 
 try:  # guarded: the module must import on machines without pynput / without a display
     from pynput import keyboard as _kb  # type: ignore[import-not-found]

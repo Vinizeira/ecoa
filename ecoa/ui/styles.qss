@@ -2,7 +2,7 @@
  * Ecoa Premium UI - visual identity (Qt Style Sheet TEMPLATE)
  * ===================================================================
  * QSS has no variables, so every colour / size is a double-brace token placeholder that
- * whisperflow/ui/theme.py substitutes from the active Theme (dark, light or
+ * ecoa/ui/theme.py substitutes from the active Theme (dark, light or
  * custom accent) before calling QApplication.setStyleSheet().
  *   - Colours: opaque -> #RRGGBB, translucent -> rgba(r, g, b, a) with a in 0..255.
  *   - Sizes follow an 8 pt grid (sp_* = 4/8/12/16/24/32 px), radii r_* = 6..24 px.

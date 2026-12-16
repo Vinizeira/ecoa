@@ -10,7 +10,7 @@ Top-level windows of the premium UI: Focus pill, Docked window, Settings dialog.
   with controls, a resizable inner edge and a responsive layout.
 * :class:`SettingsDialog` - modal glass dialog: opacity (live preview), theme
   (Dark / Light / Custom accent), model "Performance <-> Precision" slider and
-  language. Values are persisted by :class:`~whisperflow.ui.app_window.PremiumUI`.
+  language. Values are persisted by :class:`~ecoa.ui.app_window.PremiumUI`.
 
 Every window paints its own glass via :class:`GlassPanel`; colours/sizes come from
 ``styles.qss`` (objectName / ``role`` / ``variant`` properties) and the active theme.

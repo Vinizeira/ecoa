@@ -1,9 +1,9 @@
 """
-Central configuration for WhisperFlow.
+Central configuration for Ecoa.
 
 Every tunable lives here so the rest of the code never hard-codes magic numbers.
-Values can be overridden through environment variables (WF_<FIELD_NAME>) or by
-editing ~/.whisperflow/config.json (created on first run).
+Values can be overridden through environment variables (ECOA_<FIELD_NAME>, with WF_<FIELD_NAME> as a fallback) or by
+editing ~/.ecoa/config.json (created on first run).
 """
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import os
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-APP_NAME = "WhisperFlow"
-APP_DIR = Path(os.environ.get("WF_HOME", Path.home() / ".whisperflow"))
+APP_NAME = "Ecoa"
+APP_DIR = Path(os.environ.get("ECOA_HOME", os.environ.get("WF_HOME", Path.home() / ".ecoa")))
 
 
 @dataclass
@@ -45,7 +45,7 @@ class ModelConfig:
     final_beam_size: int = 5
     cpu_threads: int = 0               # 0 = let CTranslate2 decide
     use_internal_vad: bool = True      # faster-whisper's bundled Silero VAD on each segment
-    initial_prompt: str | None = None  # custom vocabulary / style hint
+    initial_prompt: str | None = "Ecoa."  # custom vocabulary / style hint
 
 
 @dataclass
@@ -99,10 +99,10 @@ class AppConfig:
         (APP_DIR / "config.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     def _apply_env(self) -> None:
-        """WF_MODEL_SIZE=base, WF_LANGUAGE=pt, WF_DEVICE=cuda ... (searched in every section)."""
+        """ECOA_* overrides take precedence; WF_* names remain supported as fallbacks."""
         for section in (self.audio, self.model, self.ui, self.hotkeys):
             for f in fields(section):
-                raw = os.environ.get(f"WF_{f.name.upper()}")
+                raw = os.environ.get(f"ECOA_{f.name.upper()}", os.environ.get(f"WF_{f.name.upper()}"))
                 if raw is None:
                     continue
                 cur = getattr(section, f.name)
