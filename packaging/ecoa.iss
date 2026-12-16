@@ -103,14 +103,46 @@ Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: s
 
 [Run]
 ; Optional GPU libraries: run as the original user so they land in *their* %LOCALAPPDATA%\Ecoa\cuda.
-Filename: "{app}\{#AppExe}"; Parameters: "--setup-gpu"; StatusMsg: "{cm:RunGpuStatus}"; Flags: runasoriginaluser waituntilterminated; Tasks: gpu
+; Skipped by in-app updates: the libraries from the first install stay in %LOCALAPPDATA%\Ecoa\cuda.
+Filename: "{app}\{#AppExe}"; Parameters: "--setup-gpu"; StatusMsg: "{cm:RunGpuStatus}"; Flags: runasoriginaluser waituntilterminated; Tasks: gpu; Check: not IsEcoaUpdate
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchEcoa}"; Flags: nowait postinstall skipifsilent
+; In-app update (Ecoa runs this installer with /SILENT ... /ECOAUPDATE and quits): reopen Ecoa.
+Filename: "{app}\{#AppExe}"; Flags: nowait runasoriginaluser; Check: IsEcoaUpdate
 
 [UninstallDelete]
 ; CUDA libraries downloaded on demand are part of the app, not user data.
 Type: filesandordirs; Name: "{localappdata}\Ecoa"
 
 [Code]
+{ True when started by Ecoa's own updater (ecoa/updater.py passes /ECOAUPDATE). }
+function IsEcoaUpdate: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/ECOAUPDATE') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+{ In-app update: give the Ecoa that launched us up to 20 s to quit before the AppMutex check. }
+function InitializeSetup: Boolean;
+var
+  Waited: Integer;
+begin
+  Result := True;
+  if not IsEcoaUpdate then Exit;
+  Waited := 0;
+  while CheckForMutexes('{#AppMutex}') and (Waited < 20000) do
+  begin
+    Sleep(250);
+    Waited := Waited + 250;
+  end;
+end;
+
 { True when an NVIDIA driver is installed (64-bit nvcuda.dll or the display-driver service). }
 function HasNvidiaGpu: Boolean;
 begin

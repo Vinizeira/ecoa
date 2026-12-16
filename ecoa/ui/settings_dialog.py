@@ -210,6 +210,7 @@ class SettingsDialog(QDialog):
 
     previewChanged = pyqtSignal(object)
     saved = pyqtSignal(object)
+    checkUpdatesRequested = pyqtSignal()
 
     WIDTH = 720
     HEIGHT = 560
@@ -524,8 +525,33 @@ class SettingsDialog(QDialog):
                                 "Usa o acrílico do Windows atrás da janela. Pode causar falhas "
                                 "visuais em algumas placas; vale após reabrir o Ecoa."))
         self._build_gpu_section(lay)
+        self._build_updates_section(lay, values)
         lay.addStretch(1)
         return w
+
+    # ------------------------------------------------------------------ updates
+    def _build_updates_section(self, lay: "QVBoxLayout", values: dict[str, Any]) -> None:
+        from ecoa import __version__
+        sep = _role(QFrame(), "separator")
+        sep.setFixedHeight(1)
+        lay.addWidget(sep)
+        lay.addWidget(_role(QLabel("ATUALIZAÇÕES"), "heading"))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Versão instalada"))
+        row.addStretch(1)
+        row.addWidget(_role(QLabel(__version__), "value"))
+        lay.addLayout(row)
+        self.auto_update = ToggleSwitch(bool(values.get("auto_update_check", True)))
+        self.auto_update.setAccessibleName("Verificar atualizações ao abrir")
+        lay.addLayout(self._row("Verificar atualizações ao abrir", self.auto_update,
+                                "Ao abrir, o Ecoa pergunta ao GitHub qual é a versão mais nova. "
+                                "Só a versão é consultada; nada sobre você ou o que você dita é "
+                                "enviado. Nada é baixado sem você pedir."))
+        self.btn_check_updates = QPushButton("Verificar atualizações")
+        self.btn_check_updates.setProperty("variant", "ghost")
+        self.btn_check_updates.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_check_updates.clicked.connect(lambda *_: self.checkUpdatesRequested.emit())
+        lay.addWidget(self.btn_check_updates, 0, Qt.AlignmentFlag.AlignLeft)
 
     # ------------------------------------------------------------------ NVIDIA
     def _build_gpu_section(self, lay: "QVBoxLayout") -> None:
@@ -636,6 +662,7 @@ class SettingsDialog(QDialog):
             "idle_unload_min": int(self.idle.currentData() or 0),
             "native_backdrop": bool(self.backdrop.isChecked()),
             "use_gpu": bool(self.use_gpu.isChecked()),
+            "auto_update_check": bool(self.auto_update.isChecked()),
         }
         out.update(self.hotkey_values())
         for fn in self._providers:

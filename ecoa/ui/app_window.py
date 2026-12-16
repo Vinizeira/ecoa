@@ -23,6 +23,12 @@ was last, or near the tray the first time), double-click opens the Full (docked)
 Closing/hiding the window never quits Ecoa; "Sair do Ecoa" in the tray menu does. The first
 time the window is hidden a balloon explains where Ecoa went and how to reopen it.
 
+Updates: ``start_update_check_soon()`` (called by main at startup) and ``check_for_updates()``
+(tray menu / Settings) drive :class:`ecoa.ui.updates.UpdateController`; a newer release shows
+the "Nova versão disponível" card in the docked window, a pill toast and a tray balloon. After
+the user confirms "Instalar e reiniciar" the installer starts and ``requestQuitForUpdate`` asks
+main to release the single-instance mutex and quit.
+
 Extra API: ``set_view("focus" | "docked")``, ``toggle_view()``, ``open_settings()``,
 ``clear()``, ``last_text``. ``requestSettings`` emits every preference when the user saves:
 ``model_size, language, opacity, theme, accent, idle_unload_min, native_backdrop``, the
@@ -64,6 +70,7 @@ from .windows import (
     SettingsDialog,
 )
 from .settings_dialog import GpuInstaller
+from .updates import KEY_AUTO, UpdateController
 
 if TYPE_CHECKING:
     from ecoa.config import HotkeyConfig, ModelConfig, UIConfig
@@ -131,6 +138,7 @@ class PremiumUI(QObject):
     requestClear = pyqtSignal()
     requestSettings = pyqtSignal(object)      # dict, see module docstring
     requestGpuReload = pyqtSignal()           # NVIDIA libs finished downloading: reload the model
+    requestQuitForUpdate = pyqtSignal()       # installer started: release the mutex and quit
     viewChanged = pyqtSignal(str)
     visibilityChanged = pyqtSignal(bool)
 
@@ -173,6 +181,8 @@ class PremiumUI(QObject):
         self.pill = FocusPill(self._settings)
         self.dock = DockedWindow(self._settings)
         self.dock.set_native_backdrop(bool(self._prefs["native_backdrop"]))
+        self.updates = UpdateController(self._settings, self)
+        self._update_balloon = False
         self._wire()
         self._build_menu()
         self._build_tray()
@@ -207,6 +217,7 @@ class PremiumUI(QObject):
             "toggle_mode": getattr(hk, "toggle_mode", "<ctrl>+<alt>+m"),
             "toggle_visibility": getattr(hk, "toggle_visibility", "<ctrl>+<alt>+e"),
             "use_gpu": str(getattr(mc, "device", "auto") or "auto") != "cpu",
+            "auto_update_check": bool(s.value(KEY_AUTO, True, type=bool)),
             **self._engine_prefs(),
         }
 
@@ -231,6 +242,7 @@ class PremiumUI(QObject):
         s.setValue("settings/theme", p["theme"])
         s.setValue("settings/accent", p["accent"])
         s.setValue("ui/native_backdrop", bool(p["native_backdrop"]))
+        s.setValue(KEY_AUTO, bool(p.get("auto_update_check", True)))
         s.sync()
 
     def _theme_from(self, prefs: dict[str, Any]) -> Theme:
@@ -268,6 +280,17 @@ class PremiumUI(QObject):
         d.requestContextMenu.connect(self._popup_menu)
         d.requestPositionMenu.connect(self._popup_position_menu)
         d.history.copied.connect(lambda _t: self.toast("Copiado", "success", 1200))
+        n, u = d.update_notice, self.updates
+        n.installRequested.connect(self._on_update_install)
+        n.notesRequested.connect(self._open_release_notes)
+        n.skipRequested.connect(self._on_update_skip)
+        n.restartRequested.connect(self._on_update_restart)
+        u.available.connect(self._on_update_available)
+        u.upToDate.connect(self._on_up_to_date)
+        u.checkFailed.connect(self._on_update_check_failed)
+        u.progress.connect(n.show_progress)
+        u.downloaded.connect(lambda _p: n.show_ready())
+        u.failed.connect(self._on_update_failed)
 
     def _build_menu(self) -> None:
         """One QMenu shared by the tray and both windows' right-click."""
@@ -308,6 +331,8 @@ class PremiumUI(QObject):
         self._act_copy.triggered.connect(lambda *_: self.requestCopyLast.emit())
         self._act_clear = self.menu.addAction("Limpar o histórico")
         self._act_clear.triggered.connect(lambda *_: self._on_clear())
+        self._act_update = self.menu.addAction("Verificar atualizações")
+        self._act_update.triggered.connect(lambda *_: self._on_update_action())
         self._act_settings = self.menu.addAction("Configurações…")
         self._act_settings.triggered.connect(lambda *_: self.open_settings())
         self.menu.addSeparator()
@@ -324,6 +349,7 @@ class PremiumUI(QObject):
         self.tray.setContextMenu(self.menu)
         self.tray.setToolTip("Ecoa")
         self.tray.activated.connect(self._on_tray_activated)
+        self.tray.messageClicked.connect(self._on_tray_message_clicked)
         self.tray.show()
 
     def _tray_icon(self, role: str) -> "QIcon":
@@ -531,6 +557,7 @@ class PremiumUI(QObject):
                              models=self.model_downloads, active_model=active)
         dlg.previewChanged.connect(self._on_preview)
         dlg.saved.connect(self._on_settings_saved)
+        dlg.checkUpdatesRequested.connect(lambda: self.check_for_updates(manual=True))
         dlg.finished.connect(self._on_dialog_finished)
         self._dialog = dlg
         if page in dlg._pages:
@@ -646,6 +673,10 @@ class PremiumUI(QObject):
         for anchor, act in self._anchor_actions.items():
             act.setChecked(anchor == self.dock.anchor)
         self._act_copy.setEnabled(bool(self.last_text))
+        info = self.updates.info
+        self._act_update.setText(f"Instalar a versão {info.version}…" if info is not None
+                                 else "Verificar atualizações")
+        self._act_update.setEnabled(not self.updates.checking)
 
     @guarded
     def _popup_menu(self, global_pos: Any) -> None:
@@ -675,6 +706,108 @@ class PremiumUI(QObject):
     @guarded
     def _tray_single_click(self) -> None:
         self.setVisible(not self._visible)
+
+    @guarded
+    def _on_tray_message_clicked(self) -> None:
+        if self._update_balloon:                 # only the "nova versão" balloon opens the card
+            self._update_balloon = False
+            self._show_update_card()
+
+    # ------------------------------------------------------------------ updates
+    def start_update_check_soon(self, delay_ms: int = 8000) -> bool:
+        """Automatic check at startup (installed build only, unless ECOA_UPDATE_CHECK=1)."""
+        from ecoa import updater
+        if not updater.updates_supported() or not self._prefs.get("auto_update_check", True):
+            log.info("update check at startup: off")
+            return False
+        QTimer.singleShot(int(delay_ms), lambda: self.updates.check(manual=False))
+        return True
+
+    @guarded
+    def check_for_updates(self, manual: bool = True) -> None:
+        from ecoa import updater
+        if not updater.updates_supported():
+            self.toast("As atualizações automáticas valem para o Ecoa instalado", "info", 3500)
+            return
+        if self.updates.check(manual=manual) and manual:
+            self.toast("Procurando atualizações…", "info", 1500)
+
+    @guarded
+    def _on_update_action(self) -> None:
+        if self.updates.info is not None:
+            self._show_update_card()
+        else:
+            self.check_for_updates(manual=True)
+
+    def _show_update_card(self) -> None:
+        notice = self.dock.update_notice
+        if notice.state == "hidden" and self.updates.info is not None:
+            if self.updates.installer is not None:
+                notice.show_ready()
+            else:
+                notice.show_available(self.updates.info.version)
+        self.set_view("docked")
+        self.show()
+
+    @guarded
+    def _on_update_available(self, info: Any) -> None:
+        msg = f"Nova versão {info.version} disponível"
+        self.dock.update_notice.show_available(info.version)
+        if self._visible and self._view == "focus":
+            self.pill.toast(f"{msg} — abra a visão completa", "info", 6000)
+        if self.tray is not None:
+            self._update_balloon = True
+            self.tray.showMessage("Ecoa", f"{msg}. Clique para ver.",
+                                  QSystemTrayIcon.MessageIcon.Information, 8000)
+
+    @guarded
+    def _on_up_to_date(self, manual: bool) -> None:
+        if manual:
+            from ecoa import __version__
+            self.toast(f"O Ecoa está atualizado ({__version__})", "success", 2500)
+
+    @guarded
+    def _on_update_check_failed(self, message: str, manual: bool) -> None:
+        if manual:
+            self.toast(message or "Não foi possível verificar atualizações", "warn", 3500)
+
+    @guarded
+    def _on_update_install(self) -> None:
+        if self.updates.downloading:
+            return
+        self.dock.update_notice.show_progress(0.0)   # before: a fast download may finish inside
+        self.updates.download()
+
+    @guarded
+    def _on_update_skip(self) -> None:
+        info = self.updates.info
+        if info is not None:
+            self.updates.skip(info.version)
+            self.toast(f"Versão {info.version} ignorada", "info", 2000)
+
+    @guarded
+    def _on_update_failed(self, message: str) -> None:
+        self.dock.update_notice.show_error(message)
+        if not (self._visible and self._view == "docked"):
+            self.toast(message, "warn", 4000)
+
+    @guarded
+    def _open_release_notes(self) -> None:
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+
+        from ecoa import updater
+        info = self.updates.info
+        url = info.page_url if info is not None else updater.RELEASES_URL
+        if updater.is_allowed_url(url):
+            QDesktopServices.openUrl(QUrl(url))
+
+    @guarded
+    def _on_update_restart(self) -> None:
+        """Confirmed "Instalar e reiniciar": start the installer, then let main quit Ecoa."""
+        if self.updates.install():
+            log.info("installer started; quitting Ecoa for the update")
+            self.requestQuitForUpdate.emit()
 
     # ------------------------------------------------------------------ settings
     @guarded

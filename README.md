@@ -236,6 +236,8 @@ Ecoa transcribes and stores dictation locally. Microphone audio never leaves the
 
 Optional AI cleanup is off by default. When enabled by the user, Ecoa sends only the final transcript text to the Claude API; audio, credentials, and API keys are not included in that text payload.
 
+Update check: when the installed app opens, it asks `api.github.com` for the latest Ecoa release version (no account, no identifiers; turn it off in Settings › Avançado) and downloads an installer only when you click "Baixar e instalar".
+
 ---
 
 ## 📚 Documentation
