@@ -8,20 +8,26 @@ OverlayGUI contract    PremiumUI
 =====================  ==========================================================
 signals                requestToggleListen, requestToggleMode, requestQuit,
                        requestCopyLast, requestClear  (+ requestSettings(dict),
-                       viewChanged(str))
-on_transcript(ev)      partial -> muted italic provisional text; final -> committed
-                       text with the "settle" confirmation animation
+                       requestGpuReload, viewChanged(str), visibilityChanged(bool))
+on_transcript(ev)      partial -> live card; final -> committed card (timestamp,
+                       language chip, copy button) with a settle animation
 on_level(rms)          waveform (dBFS mapping, fast attack / slow release)
-on_state(st)           status dot + waveform mode + listen button + tray icon
+on_state(st)           status dot + waveform mode + listen button + mascot + tray icon
 set_mode(mode)         OVERLAY / TYPING chip
 toast(msg, level, ms)  in-window toast (tray balloon for warn/error while hidden)
 show / hide / isVisible / setVisible
 =====================  ==========================================================
 
+Tray-first: the tray icon is always there; clicking it toggles the window (shown where it
+was last, or near the tray the first time), double-click opens the Full (docked) view.
+Closing/hiding the window never quits Ecoa; "Sair do Ecoa" in the tray menu does. The first
+time the window is hidden a balloon explains where Ecoa went and how to reopen it.
+
 Extra API: ``set_view("focus" | "docked")``, ``toggle_view()``, ``open_settings()``,
-``clear()``, ``last_text``. ``requestSettings`` emits
-``{"model_size", "language", "opacity", "theme", "accent"}`` when the user saves
-(``language`` is ``None`` for auto-detect, matching ``ModelConfig.language``).
+``clear()``, ``last_text``. ``requestSettings`` emits every preference when the user saves:
+``model_size, language, opacity, theme, accent, idle_unload_min, native_backdrop`` and the
+four hotkeys (``push_to_talk, toggle_listen, toggle_mode, toggle_visibility``, pynput
+syntax). Hotkeys live in config.json (``HotkeyConfig``) - the UI only mirrors them.
 
 Keyboard: ``Ctrl+,`` opens Settings while the docked window is focused; ``Esc``
 closes the dialog (reverting the live preview).
@@ -42,27 +48,40 @@ import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable
 
-from .theme import DEFAULT_ACCENT, MOTION, THEMES, Theme, apply_theme, current_theme, to_hex
-from .ui_components import QT_AVAILABLE, guarded, require_qt, svg_icon_image
+from ecoa.hotkeys import format_combo
+
+from .theme import ASSETS_DIR, DEFAULT_ACCENT, MOTION, THEMES, Theme, apply_theme, current_theme, to_hex
+from .ui_components import QT_AVAILABLE, guarded, require_qt
 from .windows import (
-    LANGUAGES,
-    MODEL_SIZES,
+    ANCHOR_LABELS,
+    ANCHORS,
     SETTINGS_APP,
     SETTINGS_ORG,
     DockedWindow,
     FocusPill,
     SettingsDialog,
 )
+from .settings_dialog import GpuInstaller
 
 if TYPE_CHECKING:
-    from ecoa.config import UIConfig
+    from ecoa.config import HotkeyConfig, ModelConfig, UIConfig
     from ecoa.events import StatusEvent, TranscriptEvent
 
 log = logging.getLogger(__name__)
 
 if QT_AVAILABLE:
-    from PyQt6.QtCore import QEasingCurve, QObject, QPropertyAnimation, QSettings, QTimer, pyqtSignal
-    from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPixmap
+    from PyQt6.QtCore import (
+        QEasingCurve,
+        QObject,
+        QPoint,
+        QPropertyAnimation,
+        QRect,
+        QSettings,
+        QTimer,
+        Qt,
+        pyqtSignal,
+    )
+    from PyQt6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QPainter, QPixmap
     from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 else:  # pragma: no cover
     class QObject:  # type: ignore[no-redef]
@@ -74,15 +93,19 @@ else:  # pragma: no cover
 
 VIEWS = ("focus", "docked")
 
-#: AppState value -> (status-dot key, human label, default placeholder)
-_STATE_UI: dict[str, tuple[str, str, str]] = {
-    "loading": ("loading", "Carregando modelo…", "Carregando o modelo de voz…"),
-    "ready": ("ready", "Pausado", "Aperte play (ou Ctrl+Alt+L) e comece a falar."),
-    "listening": ("listening", "Ouvindo", "Ouvindo… pode falar."),
-    "speaking": ("speaking", "Escutando você", "Ouvindo…"),
-    "processing": ("processing", "Transcrevendo…", "Transcrevendo…"),
-    "error": ("error", "Erro", "Algo deu errado."),
+#: AppState value -> (status-dot key, human label)
+_STATE_UI: dict[str, tuple[str, str]] = {
+    "loading": ("loading", "Carregando modelo…"),
+    "ready": ("ready", "Pronto para falar"),
+    "listening": ("listening", "Ouvindo"),
+    "speaking": ("speaking", "Escutando você"),
+    "processing": ("processing", "Transcrevendo…"),
+    "error": ("error", "Erro"),
 }
+
+#: preferences emitted by requestSettings (see module docstring)
+PREF_KEYS = ("model_size", "language", "opacity", "theme", "accent", "idle_unload_min",
+             "native_backdrop", "push_to_talk", "toggle_listen", "toggle_mode", "toggle_visibility")
 
 
 def _state_key(state: Any) -> str:
@@ -99,19 +122,24 @@ class PremiumUI(QObject):
     requestCopyLast = pyqtSignal()
     requestClear = pyqtSignal()
     requestSettings = pyqtSignal(object)      # dict, see module docstring
+    requestGpuReload = pyqtSignal()           # NVIDIA libs finished downloading: reload the model
     viewChanged = pyqtSignal(str)
+    visibilityChanged = pyqtSignal(bool)
 
     def __init__(self, cfg: "UIConfig | None" = None, parent: "QObject | None" = None,
-                 hotkeys: Any = None) -> None:
+                 hotkeys: "HotkeyConfig | None" = None, model: "ModelConfig | None" = None) -> None:
         require_qt()
         if QApplication.instance() is None:
             raise RuntimeError("Create a QApplication before PremiumUI")
         super().__init__(parent)
         self.cfg = cfg
         self.hotkeys = hotkeys
+        self.model_cfg = model
         self._settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
         self._prefs = self._load_prefs()
         self._state = "loading"
+        self._model_ready = True
+        self._progress: float | None = None
         self._listening = False
         self._mode = str(getattr(cfg, "start_mode", "overlay") or "overlay").lower()
         view = str(self._settings.value("view", "focus") or "focus")
@@ -120,77 +148,60 @@ class PremiumUI(QObject):
         self._dialog: SettingsDialog | None = None
         self._anims: list[QPropertyAnimation] = []
         self._icon_cache: dict[str, QIcon] = {}
+        self._tray_click = QTimer(self)
+        self._tray_click.setSingleShot(True)
+        self._tray_click.timeout.connect(self._tray_single_click)
+        self.gpu_installer = GpuInstaller(self)
+        self.gpu_installer.finished.connect(self._on_gpu_finished)
 
         apply_theme(self._theme_from(self._prefs))
 
         self.pill = FocusPill(self._settings)
         self.dock = DockedWindow(self._settings)
+        self.dock.set_native_backdrop(bool(self._prefs["native_backdrop"]))
         self._wire()
         self._build_menu()
         self._build_tray()
 
         self.set_mode(self._mode)
-        self._apply_state("loading", None, "", "")
+        self._sync_hotkey_hints()
+        self._apply_state("loading", None, "", "", True)
         QApplication.instance().aboutToQuit.connect(self._on_about_to_quit)
 
     # ================================================================== preferences
     def _load_prefs(self) -> dict[str, Any]:
+        """UI prefs from QSettings; engine prefs and hotkeys from config.json (single source)."""
         s = self._settings
         try:
             opacity = float(s.value("settings/opacity", getattr(self.cfg, "opacity", 0.92)))
         except (TypeError, ValueError):
             opacity = 0.92
         theme = str(s.value("settings/theme", "dark") or "dark")
-        lang = s.value("settings/language", "auto")
+        hk, mc = self.hotkeys, self.model_cfg
+        lang = getattr(mc, "language", None) if mc is not None else s.value("settings/language", "auto")
+        backdrop = s.value("ui/native_backdrop", getattr(self.cfg, "native_backdrop", False), type=bool)
         return {
-            "model_size": str(s.value("settings/model_size", "small") or "small"),
+            "model_size": str(getattr(mc, "model_size", None) or s.value("settings/model_size", "small") or "small"),
             "language": None if lang in (None, "", "auto") else str(lang),
             "opacity": max(0.4, min(1.0, opacity)),
             "theme": theme if theme in THEMES else "dark",
             "accent": str(s.value("settings/accent", DEFAULT_ACCENT) or DEFAULT_ACCENT),
-            "push_to_talk": str(s.value(
-                "settings/push_to_talk", getattr(self.hotkeys, "push_to_talk", "<ctrl>+<alt>+<space>"))),
-            "toggle_listen": str(s.value(
-                "settings/toggle_listen", getattr(self.hotkeys, "toggle_listen", "<ctrl>+<alt>+l"))),
-            "push_to_talk_qt": self._qt_shortcut(str(s.value(
-                "settings/push_to_talk", getattr(self.hotkeys, "push_to_talk", "<ctrl>+<alt>+<space>"))),
-                "Ctrl+Alt+Space"),
-            "toggle_listen_qt": self._qt_shortcut(str(s.value(
-                "settings/toggle_listen", getattr(self.hotkeys, "toggle_listen", "<ctrl>+<alt>+l"))),
-                "Ctrl+Alt+L"),
-            "toggle_visibility": str(s.value(
-                "settings/toggle_visibility", getattr(self.hotkeys, "toggle_visibility", "<ctrl>+<alt>+h"))),
-            "toggle_visibility_qt": self._qt_shortcut(str(s.value(
-                "settings/toggle_visibility", getattr(self.hotkeys, "toggle_visibility", "<ctrl>+<alt>+h"))),
-                "Ctrl+Alt+H"),
+            "idle_unload_min": int(getattr(mc, "idle_unload_min", 10) if mc is not None else 10),
+            "native_backdrop": bool(backdrop),
+            "push_to_talk": getattr(hk, "push_to_talk", "<ctrl>+<alt>+<space>"),
+            "toggle_listen": getattr(hk, "toggle_listen", "<ctrl>+<alt>+l"),
+            "toggle_mode": getattr(hk, "toggle_mode", "<ctrl>+<alt>+m"),
+            "toggle_visibility": getattr(hk, "toggle_visibility", "<ctrl>+<alt>+e"),
         }
 
-    @staticmethod
-    def _qt_shortcut(value: str, fallback: str) -> str:
-        import re
-        text = value.lower()
-        for src, dst in (("<ctrl>", "Ctrl"), ("<alt>", "Alt"), ("<shift>", "Shift"),
-                         ("<cmd>", "Meta"), ("<space>", "Space"), ("<enter>", "Enter"),
-                         ("<esc>", "Esc"), ("<tab>", "Tab"), ("<backspace>", "Backspace"),
-                         ("<delete>", "Delete"), ("<up>", "Up"), ("<down>", "Down"),
-                         ("<left>", "Left"), ("<right>", "Right")):
-            text = text.replace(src, dst)
-        text = re.sub(r"<f(\d+)>", r"F\1", text)
-        text = text.replace("<", "").replace(">", "")
-        text = text.replace("+", "+")
-        return text if "+" in text else fallback
-
     def _save_prefs(self) -> None:
+        """UI-only prefs go to QSettings; the rest is persisted by main (config.json)."""
         s = self._settings
         p = self._prefs
-        s.setValue("settings/model_size", p["model_size"])
-        s.setValue("settings/language", p["language"] or "auto")
         s.setValue("settings/opacity", float(p["opacity"]))
         s.setValue("settings/theme", p["theme"])
         s.setValue("settings/accent", p["accent"])
-        s.setValue("settings/push_to_talk", p["push_to_talk"])
-        s.setValue("settings/toggle_listen", p["toggle_listen"])
-        s.setValue("settings/toggle_visibility", p["toggle_visibility"])
+        s.setValue("ui/native_backdrop", bool(p["native_backdrop"]))
         s.sync()
 
     def _theme_from(self, prefs: dict[str, Any]) -> Theme:
@@ -206,11 +217,16 @@ class PremiumUI(QObject):
         """Persisted settings (same keys as ``requestSettings``)."""
         return dict(self._prefs)
 
+    def _sync_hotkey_hints(self) -> None:
+        self.dock.set_shortcut_hint(self._prefs["toggle_listen"])
+        self.pill.hint.set_shortcut(self._prefs["toggle_listen"])
+
     # ================================================================== construction
     def _wire(self) -> None:
         p, d = self.pill, self.dock
         p.requestToggleListen.connect(self.requestToggleListen.emit)
         p.requestDock.connect(lambda: self.set_view("docked"))
+        p.requestHide.connect(self.hide)
         p.requestContextMenu.connect(self._popup_menu)
         d.requestToggleListen.connect(self.requestToggleListen.emit)
         d.requestFocusView.connect(lambda: self.set_view("focus"))
@@ -220,39 +236,52 @@ class PremiumUI(QObject):
         d.requestHide.connect(self.hide)
         d.requestToggleMode.connect(self.requestToggleMode.emit)
         d.requestContextMenu.connect(self._popup_menu)
+        d.requestPositionMenu.connect(self._popup_position_menu)
+        d.history.copied.connect(lambda _t: self.toast("Copiado", "success", 1200))
 
     def _build_menu(self) -> None:
         """One QMenu shared by the tray and both windows' right-click."""
         self.menu = QMenu()
-        self._act_listen = self.menu.addAction("Start listening")
+        self._act_visible = self.menu.addAction("Mostrar o Ecoa")
+        self._act_visible.triggered.connect(lambda *_: self.setVisible(not self._visible))
+        font = self._act_visible.font()
+        font.setBold(True)
+        self._act_visible.setFont(font)
+        self.menu.addSeparator()
+        self._act_listen = self.menu.addAction("Começar a ouvir")
         self._act_listen.triggered.connect(lambda *_: self.requestToggleListen.emit())
-        self._act_mode = self.menu.addAction("Switch to typing mode")
+        self._act_mode = self.menu.addAction("Alternar para digitação")
         self._act_mode.triggered.connect(lambda *_: self.requestToggleMode.emit())
         self.menu.addSeparator()
         group = QActionGroup(self.menu)
         group.setExclusive(True)
-        self._act_focus = QAction("Focus pill", self.menu, checkable=True)
-        self._act_docked = QAction("Full view (docked)", self.menu, checkable=True)
+        self._act_focus = QAction("Pílula (compacta)", self.menu, checkable=True)
+        self._act_docked = QAction("Visão completa", self.menu, checkable=True)
         for act, view in ((self._act_focus, "focus"), (self._act_docked, "docked")):
             group.addAction(act)
             self.menu.addAction(act)
             act.triggered.connect(lambda _c=False, v=view: self.set_view(v))
-        corner_menu = self.menu.addMenu("Full view corner")
-        for corner, label in (("top-left", "Top left"), ("top-right", "Top right"),
-                              ("bottom-left", "Bottom left"), ("bottom-right", "Bottom right")):
-            action = corner_menu.addAction(label)
-            action.triggered.connect(lambda _checked=False, c=corner: self.dock.set_corner(c))
-        self._act_visible = self.menu.addAction("Hide")
-        self._act_visible.triggered.connect(lambda *_: self.setVisible(not self._visible))
+        self.position_menu = self.menu.addMenu("Posição da visão completa")
+        pos_group = QActionGroup(self.position_menu)
+        pos_group.setExclusive(True)
+        self._anchor_actions: dict[str, QAction] = {}
+        for anchor in ("float", "right", "left", "top-left", "top-right", "bottom-left", "bottom-right"):
+            if anchor == "top-left":
+                self.position_menu.addSeparator()
+            act = QAction(ANCHOR_LABELS[anchor], self.position_menu, checkable=True)
+            pos_group.addAction(act)
+            self.position_menu.addAction(act)
+            act.triggered.connect(lambda _c=False, a=anchor: self.dock.set_anchor(a))
+            self._anchor_actions[anchor] = act
         self.menu.addSeparator()
-        self._act_copy = self.menu.addAction("Copy last")
+        self._act_copy = self.menu.addAction("Copiar o último trecho")
         self._act_copy.triggered.connect(lambda *_: self.requestCopyLast.emit())
-        self._act_clear = self.menu.addAction("Clear history")
+        self._act_clear = self.menu.addAction("Limpar o histórico")
         self._act_clear.triggered.connect(lambda *_: self._on_clear())
-        self._act_settings = self.menu.addAction("Settings…")
+        self._act_settings = self.menu.addAction("Configurações…")
         self._act_settings.triggered.connect(lambda *_: self.open_settings())
         self.menu.addSeparator()
-        act_quit = self.menu.addAction("Quit Ecoa")
+        act_quit = self.menu.addAction("Sair do Ecoa")
         act_quit.triggered.connect(lambda *_: self.requestQuit.emit())
         self.menu.aboutToShow.connect(self._refresh_menu)
 
@@ -268,53 +297,73 @@ class PremiumUI(QObject):
         self.tray.show()
 
     def _tray_icon(self, role: str) -> "QIcon":
-        """Mic glyph in the state colour on a dark disc (readable on light and dark taskbars)."""
-        color = to_hex(current_theme().rgba(role))
-        icon = self._icon_cache.get(color)
+        """The Ecoa icon, with a small status badge in the state colour (none while idle)."""
+        key = role
+        icon = self._icon_cache.get(key)
         if icon is not None:
             return icon
-        pm = QPixmap(64, 64)
-        pm.fill(QColor(0, 0, 0, 0))
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QColor(255, 255, 255, 40))
-        p.setBrush(QColor(17, 20, 28, 235))
-        p.drawEllipse(2, 2, 60, 60)
-        p.drawPixmap(14, 14, svg_icon_image("mic", color, 36))
-        p.end()
-        icon = self._icon_cache[color] = QIcon(pm)
+        base = QPixmap(str(ASSETS_DIR / "ecoa-icon.png"))
+        if base.isNull():                             # asset missing: draw a plain disc
+            base = QPixmap(64, 64)
+            base.fill(QColor(0, 0, 0, 0))
+            p0 = QPainter(base)
+            p0.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p0.setBrush(QColor(17, 20, 28, 235))
+            p0.drawEllipse(2, 2, 60, 60)
+            p0.end()
+        pm = base.scaled(64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        if role != "idle":
+            color = QColor(*current_theme().rgba(role)[:3])
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setBrush(QColor(11, 14, 20))
+            p.setPen(QColor(255, 255, 255, 60))
+            p.drawEllipse(36, 36, 26, 26)
+            p.setBrush(color)
+            p.setPen(QColor(0, 0, 0, 0))
+            p.drawEllipse(40, 40, 18, 18)
+            p.end()
+        icon = self._icon_cache[key] = QIcon(pm)
         return icon
 
     # ================================================================== OverlayGUI API
     @guarded
     def on_transcript(self, ev: "TranscriptEvent") -> None:
-        """Partial -> provisional (muted italic); final -> committed + settle animation."""
+        """Partial -> live card; final -> committed card + settle animation."""
         text = (getattr(ev, "text", "") or "").strip()
         uid = int(getattr(ev, "utterance_id", 0) or 0)
         if not getattr(ev, "is_final", False):
-            self.pill.sentence.set_partial(uid, text)
+            if text:
+                self.pill.sentence.set_partial(uid, text)
+                self.pill.set_has_text(True)
             self.dock.history.set_partial(uid, text)
             return
+        lang = getattr(ev, "language", None)
+        ts = getattr(ev, "created_at", None)
         self.pill.sentence.commit_final(uid, text)
-        self.dock.history.commit_final(uid, text)
+        self.dock.history.commit_final(uid, text, lang, ts)
+        self.pill.set_has_text(bool(self.dock.history.last_final or self.pill.sentence.last_final))
+        if text:
+            self.pill.mascot.celebrate()
+            self.dock.mascot.celebrate()
+            self.dock.empty.mascot.celebrate()
         ms = float(getattr(ev, "time_to_text_ms", 0.0) or 0.0) or float(getattr(ev, "latency_ms", 0.0) or 0.0)
         if text and ms > 0:
             self.dock.set_latency(ms)
-            tip = [f"End-to-end: {ms:.0f} ms"]
-            for attr, fmt in (("latency_ms", "Inference: {:.0f} ms"), ("rtf", "RTF: {:.2f}"),
-                              ("audio_s", "Audio: {:.1f} s")):
+            tip = [f"Ponta a ponta: {ms:.0f} ms"]
+            for attr, fmt in (("latency_ms", "Inferência: {:.0f} ms"), ("rtf", "RTF: {:.2f}"),
+                              ("audio_s", "Áudio: {:.1f} s")):
                 val = getattr(ev, attr, 0) or 0
                 if val:
                     tip.append(fmt.format(val))
             self.dock.latency.setToolTip("\n".join(tip))
-        lang = getattr(ev, "language", None)
         if lang:
             self.dock.set_language(lang)
 
     @guarded
     def on_level(self, rms: float) -> None:
-        """Mic RMS (linear, 0..1) -> waveform. Ignored unless listening."""
-        if not self._listening:
+        """Mic RMS (linear, 0..1) -> waveform. Ignored unless listening *and* visible."""
+        if not self._listening or not self._visible:
             return
         target = self.dock if self._view == "docked" else self.pill
         target.wave.push_level(float(rms))
@@ -323,7 +372,8 @@ class PremiumUI(QObject):
     def on_state(self, st: "StatusEvent") -> None:
         key = _state_key(getattr(st, "state", "ready"))
         self._apply_state(key, getattr(st, "progress", None), getattr(st, "message", "") or "",
-                          getattr(st, "detail", "") or "")
+                          getattr(st, "detail", "") or "", bool(getattr(st, "model_ready", True)),
+                          str(getattr(st, "model_name", "") or ""), str(getattr(st, "switching_to", "") or ""))
 
     @guarded
     def set_mode(self, mode: str) -> None:
@@ -339,6 +389,11 @@ class PremiumUI(QObject):
                     else QSystemTrayIcon.MessageIcon.Warning)
             self.tray.showMessage("Ecoa", str(msg), icon, int(ms))
 
+    def notify(self, msg: str, ms: int = 4000) -> None:
+        """Tray balloon (works while the window is hidden)."""
+        if self.tray is not None:
+            self.tray.showMessage("Ecoa", str(msg), QSystemTrayIcon.MessageIcon.Information, int(ms))
+
     @guarded
     def show(self) -> None:
         self.setVisible(True)
@@ -351,16 +406,42 @@ class PremiumUI(QObject):
         return self._visible
 
     @guarded
+    def raise_(self) -> None:
+        if self._visible:
+            self._window(self._view).raise_()
+
+    @guarded
+    def activateWindow(self) -> None:  # noqa: N802 - mirrors QWidget API
+        if self._visible:
+            self._window(self._view).activateWindow()
+
+    @guarded
     def setVisible(self, visible: bool) -> None:  # noqa: N802 - mirrors QWidget API
         visible = bool(visible)
+        changed = visible != self._visible
         self._visible = visible
         win = self._window(self._view)
         if visible:
+            if not self.pill.has_saved_position and self.tray is not None:
+                self.pill.place_near(self.tray.geometry())
             self._fade_in(win)
         else:
             self.pill.save_position()
             self._fade_out(self.pill)
             self._fade_out(self.dock)
+            if changed:
+                self._notify_hidden_once()
+        if changed:
+            self.visibilityChanged.emit(visible)
+
+    def _notify_hidden_once(self) -> None:
+        """First time the window goes away: say where Ecoa is and how to bring it back."""
+        if self.tray is None or self._settings.value("ui/tray_notice_shown", False, type=bool):
+            return
+        self._settings.setValue("ui/tray_notice_shown", True)
+        combo = format_combo(self._prefs["toggle_visibility"])
+        self.tray.showMessage("Ecoa", f"O Ecoa continua na bandeja — {combo} para abrir",
+                              QSystemTrayIcon.MessageIcon.Information, 6000)
 
     # ================================================================== extra API
     @guarded
@@ -395,6 +476,7 @@ class PremiumUI(QObject):
     def clear(self) -> None:
         """Clear the transcript locally (does not emit requestClear)."""
         self.pill.sentence.clear_all()
+        self.pill.set_has_text(False)
         self.dock.history.clear_all()
 
     @guarded
@@ -404,7 +486,7 @@ class PremiumUI(QObject):
             self._dialog.activateWindow()
             return
         parent = self.dock if (self._visible and self._view == "docked") else None
-        dlg = SettingsDialog(self._prefs, parent)
+        dlg = SettingsDialog(self._prefs, parent, gpu=self.gpu_installer)
         dlg.previewChanged.connect(self._on_preview)
         dlg.saved.connect(self._on_settings_saved)
         dlg.finished.connect(self._on_dialog_finished)
@@ -420,8 +502,6 @@ class PremiumUI(QObject):
         if not win.isVisible():
             win.setWindowOpacity(0.0)
             win.show()               # WA_ShowWithoutActivating: never steals focus
-            if win is self.dock:
-                win.reanchor()
         win.raise_()
         self._animate_opacity(win, win.windowOpacity(), 1.0, MOTION["base"], hide_at_end=False)
 
@@ -454,10 +534,13 @@ class PremiumUI(QObject):
         self._anims.append(anim)
         anim.start()
 
-    def _apply_state(self, key: str, progress: float | None, message: str, detail: str) -> None:
+    def _apply_state(self, key: str, progress: float | None, message: str, detail: str,
+                     model_ready: bool = True, model_name: str = "", switching_to: str = "") -> None:
         prev = self._state
         self._state = key
-        dot_key, label, placeholder = _STATE_UI.get(key, (key, key.title(), ""))
+        self._model_ready = model_ready
+        self._progress = progress
+        dot_key, label = _STATE_UI.get(key, (key, key.title()))
         if key in ("listening", "speaking"):
             self._listening = True
         elif key == "processing":
@@ -465,21 +548,32 @@ class PremiumUI(QObject):
         else:
             self._listening = False
         if key == "loading" and progress is not None:
-            label = f"Loading model… {int(max(0.0, min(1.0, float(progress))) * 100)}%"
+            label = f"Carregando modelo… ({int(max(0.0, min(1.0, float(progress))) * 100)}%)"
+        elif key == "loading" and detail == "download":
+            label = "Baixando o modelo (só na primeira vez)…"
+        elif key == "ready" and not model_ready:
+            label = "Em espera"
 
         wave_mode = "error" if key == "error" else ("active" if self._listening else "paused")
         for win in (self.pill, self.dock):
-            win.dot.set_state(dot_key)
             win.wave.set_mode(wave_mode)
             win.set_listening(self._listening)
-        self.pill.btn_listen.setEnabled(key != "loading")
-        self.dock.btn_listen.setEnabled(key != "loading")
-        self.dock.state_label.setText(label)
-        self.dock.state_label.setToolTip(" · ".join(x for x in (message, detail) if x) or label)
+        loading = key == "loading"
+        self.pill.btn_listen.setEnabled(not loading)
+        self.dock.btn_listen.setEnabled(not loading)
+        tooltip = " · ".join(x for x in (message, detail) if x) or label
+        self.dock.apply_state(dot_key, label=label, tooltip=tooltip, model_ready=model_ready,
+                              progress=progress, message=message)
+        self.pill.apply_state(key, model_ready=model_ready, progress=progress)
         self.pill.setToolTip(label if not detail else f"{label} · {detail}")
-        ph = message if (message and key in ("loading", "error")) else placeholder
-        self.pill.sentence.set_placeholder(ph)
-        self.dock.history.set_placeholder(ph)
+
+        if model_name or switching_to:
+            if switching_to:
+                pct = f" {int(progress * 100)}%" if (progress is not None and key != "loading") else ""
+                self.dock.set_model_chip(f"→ {switching_to}{pct}", f"Carregando o modelo {switching_to}; "
+                                         f"o atual ({model_name or '—'}) continua ativo")
+            else:
+                self.dock.set_model_chip(model_name)
 
         if self.tray is not None:
             role = {"listening": "success", "speaking": "success", "processing": "warning",
@@ -490,12 +584,16 @@ class PremiumUI(QObject):
             self.toast(message, "error", 4000)
 
     def _refresh_menu(self) -> None:
-        self._act_listen.setText("Pause listening" if self._listening else "Start listening")
+        self._act_visible.setText(("Ocultar o Ecoa" if self._visible else "Mostrar o Ecoa")
+                                  + f"\t{format_combo(self._prefs['toggle_visibility'])}")
+        self._act_listen.setText(("Pausar" if self._listening else "Começar a ouvir")
+                                 + f"\t{format_combo(self._prefs['toggle_listen'])}")
         self._act_listen.setEnabled(self._state != "loading")
-        self._act_mode.setText("Switch to overlay mode" if self._mode == "typing" else "Switch to typing mode")
+        self._act_mode.setText("Alternar para overlay" if self._mode == "typing" else "Alternar para digitação")
         self._act_focus.setChecked(self._view == "focus")
         self._act_docked.setChecked(self._view == "docked")
-        self._act_visible.setText("Hide" if self._visible else "Show")
+        for anchor, act in self._anchor_actions.items():
+            act.setChecked(anchor == self.dock.anchor)
         self._act_copy.setEnabled(bool(self.last_text))
 
     @guarded
@@ -503,18 +601,31 @@ class PremiumUI(QObject):
         self.menu.popup(global_pos)
 
     @guarded
+    def _popup_position_menu(self, global_pos: Any) -> None:
+        self._refresh_menu()
+        self.position_menu.popup(global_pos)
+
+    @guarded
     def _on_clear(self) -> None:
         self.clear()
         self.requestClear.emit()
 
+    # ------------------------------------------------------------------ tray
     @guarded
     def _on_tray_activated(self, reason: Any) -> None:
+        """Click toggles the window; double-click opens the Full view (cancels the toggle)."""
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            self.setVisible(not self._visible)
+            self._tray_click.start(QApplication.doubleClickInterval() + 20)
         elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self._tray_click.stop()
             self.set_view("docked")
             self.show()
 
+    @guarded
+    def _tray_single_click(self) -> None:
+        self.setVisible(not self._visible)
+
+    # ------------------------------------------------------------------ settings
     @guarded
     def _on_preview(self, values: Any) -> None:
         """Live preview from the dialog (opacity / theme / accent) - not persisted."""
@@ -525,19 +636,30 @@ class PremiumUI(QObject):
     @guarded
     def _on_settings_saved(self, values: Any) -> None:
         vals = dict(values)
+        backdrop_changed = bool(vals.get("native_backdrop")) != bool(self._prefs.get("native_backdrop"))
         self._prefs.update(vals)
         self._save_prefs()
         apply_theme(self._theme_from(self._prefs))
-        self.requestSettings.emit({k: self._prefs.get(k) for k in
-                                   ("model_size", "language", "opacity", "theme", "accent",
-                                    "push_to_talk", "toggle_listen", "toggle_visibility")})
-        self.toast("Settings saved", "success", 1800)
+        self._sync_hotkey_hints()
+        self.dock.set_native_backdrop(bool(self._prefs["native_backdrop"]))
+        self.requestSettings.emit({k: self._prefs.get(k) for k in PREF_KEYS})
+        self.toast("Configurações salvas", "success", 1800)
+        if backdrop_changed:
+            self.toast("Reabra o Ecoa para aplicar o desfoque nativo", "info", 3500)
 
     @guarded
     def _on_dialog_finished(self, _result: int) -> None:
         if self._dialog is not None:
             self._dialog.deleteLater()
         self._dialog = None
+
+    @guarded
+    def _on_gpu_finished(self, error: str) -> None:
+        if error:
+            self.toast("Não foi possível baixar a aceleração NVIDIA", "error", 4000)
+            return
+        self.toast("Aceleração NVIDIA instalada — recarregando o modelo…", "success", 4000)
+        self.requestGpuReload.emit()
 
     @guarded
     def _on_about_to_quit(self) -> None:
