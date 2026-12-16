@@ -2,6 +2,12 @@
 
 ## 0.1.4 - 2026-12-16
 
+### Fixed
+- With the device on "auto" and an NVIDIA GPU but no downloaded CUDA files, Ecoa now starts
+  straight on the CPU instead of trying CUDA and showing a "GPU failed" warning on every launch.
+  A single friendly card offers the NVIDIA acceleration download ("Não mostrar de novo" is
+  remembered); if you explicitly chose the GPU, the message now has a button to the download.
+
 ### Added
 - **Automatic update check**: when the installed app opens, Ecoa asks GitHub for the latest
   release in the background. A newer version shows "Nova versão X disponível" in the docked

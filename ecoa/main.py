@@ -63,6 +63,7 @@ class QtBridge(QObject):
     level = pyqtSignal(float)            # mic RMS 0..1
     status = pyqtSignal(object)          # StatusEvent
     toast = pyqtSignal(str, str)         # message, level
+    gpu_hint = pyqtSignal(str)           # "auto" | "cuda": friendly NVIDIA-acceleration card
     mode = pyqtSignal(str)
     toggle_visibility = pyqtSignal()
 
@@ -202,7 +203,11 @@ class Orchestrator:
         """The orchestrator owns state reporting; only surface the CPU fallback."""
         msg = (ev.message or "") + " " + (ev.detail or "")
         if "falling back to CPU" in msg or "Running on CPU" in msg:
-            self.bridge.toast.emit("A placa de vídeo falhou — usando o processador (CPU)", "warn")
+            if not gpu_setup.cuda_installed():
+                # The optional CUDA DLLs were never downloaded: not a failure, an offer.
+                self.bridge.gpu_hint.emit("cuda")
+            else:
+                self.bridge.toast.emit("A placa de vídeo falhou — usando o processador (CPU)", "warn")
 
     # ================================================================ model lifecycle
     def _load_stats(self) -> dict:
@@ -377,14 +382,16 @@ class Orchestrator:
             self.ensure_model()
 
     def _maybe_hint_gpu(self) -> None:
-        """One-time toast: NVIDIA GPU present, but running on CPU because CUDA libs are missing."""
-        marker = APP_DIR / ".gpu_hint_shown"
+        """device="auto" + NVIDIA GPU + no CUDA DLLs: ask the GUI for its dismissible info card.
+
+        The GUI owns the "Não mostrar de novo" state (QSettings). An explicit device="cuda"
+        is handled by :meth:`_on_transcriber_status` instead.
+        """
         try:
-            if (self.transcriber.device == "cpu" and not marker.exists()
+            if ((self.cfg.model.device or "auto").lower() == "auto"
+                    and self.transcriber.device == "cpu"
                     and not gpu_setup.cuda_installed() and gpu_setup.has_nvidia_gpu()):
-                self.bridge.toast.emit(
-                    "Placa NVIDIA detectada — ative a aceleração em Configurações", "info")
-                marker.write_text("1", encoding="utf-8")
+                self.bridge.gpu_hint.emit("auto")
         except Exception:  # a hint must never disturb start-up
             log.debug("gpu hint skipped", exc_info=True)
 
@@ -906,6 +913,8 @@ def main(argv: list[str] | None = None) -> int:
     b.status.connect(gui.on_state, queued)
     b.mode.connect(gui.set_mode, queued)
     b.toast.connect(lambda m, lvl: gui.toast(m, lvl), queued)
+    if hasattr(gui, "show_gpu_hint"):
+        b.gpu_hint.connect(gui.show_gpu_hint, queued)
     b.toggle_visibility.connect(lambda: gui.setVisible(not gui.isVisible()), queued)
 
     gui.requestToggleListen.connect(orch.toggle_listen)
