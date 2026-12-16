@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/faster--whisper-CTranslate2-orange?style=for-the-badge" alt="faster-whisper" />
   <img src="https://img.shields.io/badge/sherpa--onnx-Models-5C6BC0?style=for-the-badge" alt="sherpa-onnx" />
   <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6?style=for-the-badge" alt="Windows" />
-  <img src="https://img.shields.io/badge/Version-0.1.3-8A2BE2?style=for-the-badge" alt="Version 0.1.3" />
+  <img src="https://img.shields.io/badge/Version-0.1.4-8A2BE2?style=for-the-badge" alt="Version 0.1.4" />
   <img src="https://img.shields.io/badge/Status-In%20Development-yellow?style=for-the-badge" alt="Status: In Development" />
 </p>
 
@@ -162,7 +162,7 @@ ecoa/
 
 ### Windows installer
 
-Download `Ecoa-Setup-0.1.3.exe` from the [Releases](https://github.com/Vinizeira/ecoa/releases) page and run it.
+Download `Ecoa-Setup-0.1.4.exe` from the [Releases](https://github.com/Vinizeira/ecoa/releases) page and run it.
 
 The current installer is unsigned, so Windows SmartScreen may display a warning. The app is installed per user and does not require administrator privileges.
 
