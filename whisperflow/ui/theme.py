@@ -1,0 +1,385 @@
+"""
+Design tokens, palettes and the QSS template engine for the premium UI.
+
+Why a template engine?  Qt Style Sheets have no variables, so ``styles.qss`` is
+written with ``{{token}}`` placeholders and :func:`render_qss` substitutes them
+from the active :class:`Theme`. Everything here is pure Python (no Qt import at
+module level) so the token check can run on machines without PyQt6::
+
+    py -m whisperflow.ui.theme        # renders all themes, fails on unreplaced tokens
+
+Painted widgets (waveform, status dot, glass panels) do not go through QSS; they
+read colours from :func:`current_theme` and subscribe to changes with
+:func:`subscribe`, so a theme switch repaints everything coherently.
+
+Colour model: each palette entry is an ``(r, g, b, a)`` tuple, a 0..255. Glass
+surfaces are translucent; their alpha is scaled by the user's opacity setting
+(``Theme.opacity``) so the "Opacity" slider in Settings previews live.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+log = logging.getLogger(__name__)
+
+RGBA = tuple[int, int, int, int]
+
+QSS_PATH = Path(__file__).with_name("styles.qss")
+_TOKEN_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
+
+DEFAULT_ACCENT = "#22D3EE"   # neon cyan
+ALT_ACCENT = "#A855F7"       # electric purple
+
+# --------------------------------------------------------------------------- scales
+# 8 pt grid: every spacing / size token is a multiple of 4 (half-step) or 8.
+SPACING = {"xxs": 4, "xs": 8, "sm": 12, "md": 16, "lg": 24, "xl": 32}
+RADII = {"xs": 6, "sm": 8, "md": 12, "lg": 16, "xl": 20, "xxl": 24}
+TYPE_SCALE = {          # px; line-height ~1.4 for body, 1.2 for titles
+    "caption": 11,
+    "small": 12,
+    "body": 14,
+    "body_lg": 16,
+    "title": 18,
+    "display": 22,
+}
+MOTION = {              # ms; easing names map to QEasingCurve in components
+    "instant": 90,      # pressed state
+    "fast": 160,        # hover colour, toggles
+    "base": 240,        # fades, slide-in of new text
+    "slow": 400,        # waveform decay to flat, view switch
+    "settle": 900,      # accent highlight easing back to normal text
+    "breath": 2600,     # idle breathing period
+}
+
+
+# --------------------------------------------------------------------------- colour helpers
+def hex_to_rgba(value: str, alpha: int = 255) -> RGBA:
+    """'#22D3EE' / '22d3ee' / '#AARRGGBB' -> (r, g, b, a)."""
+    s = value.strip().lstrip("#")
+    if len(s) == 8:  # Qt style #AARRGGBB
+        return int(s[2:4], 16), int(s[4:6], 16), int(s[6:8], 16), int(s[0:2], 16)
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) != 6:
+        raise ValueError(f"not a hex colour: {value!r}")
+    return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16), alpha
+
+
+def to_hex(c: RGBA | tuple[int, int, int]) -> str:
+    return "#{:02X}{:02X}{:02X}".format(c[0], c[1], c[2])
+
+
+def mix(a: RGBA, b: RGBA, t: float) -> RGBA:
+    """Linear blend a -> b by t (0..1), alpha included."""
+    return tuple(int(round(x + (y - x) * t)) for x, y in zip(a, b))  # type: ignore[return-value]
+
+
+def with_alpha(c: RGBA, alpha: int) -> RGBA:
+    return c[0], c[1], c[2], max(0, min(255, int(alpha)))
+
+
+def composite(fg: RGBA, bg: RGBA) -> RGBA:
+    """Alpha-composite fg over an opaque bg (what the eye actually sees)."""
+    a = fg[3] / 255.0
+    return (int(round(fg[0] * a + bg[0] * (1 - a))), int(round(fg[1] * a + bg[1] * (1 - a))),
+            int(round(fg[2] * a + bg[2] * (1 - a))), 255)
+
+
+def relative_luminance(c: RGBA | tuple[int, int, int]) -> float:
+    """WCAG 2.x relative luminance of an sRGB colour."""
+    def chan(v: int) -> float:
+        x = v / 255.0
+        return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * chan(c[0]) + 0.7152 * chan(c[1]) + 0.0722 * chan(c[2])
+
+
+def contrast_ratio(fg: RGBA | tuple[int, int, int], bg: RGBA | tuple[int, int, int]) -> float:
+    """WCAG contrast ratio (1..21). AA body text needs >= 4.5, large text / UI >= 3."""
+    l1, l2 = relative_luminance(fg), relative_luminance(bg)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def ensure_contrast(fg: RGBA, bg: RGBA, target: float = 4.5) -> RGBA:
+    """Darken/lighten ``fg`` towards black/white until it reaches ``target`` on ``bg``.
+
+    Used for custom accents: a user may pick a pale yellow on the light theme, and
+    text drawn in the accent colour must still pass WCAG AA.
+    """
+    if contrast_ratio(fg, bg) >= target:
+        return fg
+    toward = (0, 0, 0, 255) if relative_luminance(bg) > 0.4 else (255, 255, 255, 255)
+    for step in range(1, 21):
+        cand = mix(fg, toward, step / 20)
+        if contrast_ratio(cand, bg) >= target:
+            return with_alpha(cand, fg[3])
+    return with_alpha(toward, fg[3])
+
+
+def on_color(bg: RGBA) -> RGBA:
+    """Black-ish or white text, whichever contrasts more with ``bg`` (for filled buttons)."""
+    dark, light = (4, 20, 26, 255), (255, 255, 255, 255)
+    return dark if contrast_ratio(dark, bg) >= contrast_ratio(light, bg) else light
+
+
+def qss_color(c: RGBA) -> str:
+    """QSS literal: '#RRGGBB' when opaque, else 'rgba(r, g, b, a)' (a 0..255, Qt syntax)."""
+    return to_hex(c) if c[3] >= 255 else f"rgba({c[0]}, {c[1]}, {c[2]}, {c[3]})"
+
+
+# --------------------------------------------------------------------------- palettes
+# Base palettes. ``surface`` is the effective (opaque-equivalent) glass colour used
+# for contrast maths; glass_top / glass_bottom are the translucent paint colours.
+DARK: dict[str, RGBA] = {
+    "bg": (11, 14, 20, 255),
+    "surface": (20, 24, 33, 255),
+    "surface_alt": (28, 33, 45, 255),
+    "glass_top": (30, 35, 48, 214),
+    "glass_bottom": (13, 16, 24, 230),
+    "glass_border": (255, 255, 255, 26),
+    "glass_highlight": (255, 255, 255, 46),
+    "text": (241, 245, 249, 255),          # slate-100
+    "text_secondary": (168, 177, 194, 255),
+    "text_muted": (132, 143, 163, 255),    # partial / provisional text
+    "text_disabled": (88, 97, 115, 255),
+    "success": (52, 211, 153, 255),        # emerald-400: listening
+    "warning": (251, 191, 36, 255),        # amber-400: processing
+    "danger": (248, 113, 113, 255),        # red-400: error
+    "idle": (148, 163, 184, 255),          # slate-400: paused
+    "input_bg": (255, 255, 255, 13),
+    "input_border": (255, 255, 255, 30),
+    "hover_bg": (255, 255, 255, 18),
+    "pressed_bg": (255, 255, 255, 10),
+    "scrollbar": (255, 255, 255, 46),
+    "scrollbar_hover": (255, 255, 255, 90),
+    "tooltip_bg": (24, 28, 38, 245),
+    "menu_bg": (20, 24, 33, 248),
+    "shadow": (0, 0, 0, 150),
+}
+
+LIGHT: dict[str, RGBA] = {
+    "bg": (244, 246, 250, 255),
+    "surface": (250, 251, 253, 255),
+    "surface_alt": (236, 240, 246, 255),
+    "glass_top": (255, 255, 255, 224),
+    "glass_bottom": (241, 244, 249, 236),
+    "glass_border": (15, 23, 42, 26),
+    "glass_highlight": (255, 255, 255, 200),
+    "text": (15, 23, 42, 255),             # slate-900
+    "text_secondary": (71, 85, 105, 255),  # slate-600
+    "text_muted": (95, 109, 130, 255),
+    "text_disabled": (160, 171, 187, 255),
+    "success": (4, 120, 87, 255),          # emerald-700 (AA as text on light glass)
+    "warning": (180, 83, 9, 255),          # amber-700
+    "danger": (220, 38, 38, 255),          # red-600
+    "idle": (100, 116, 139, 255),          # slate-500
+    "input_bg": (15, 23, 42, 8),
+    "input_border": (15, 23, 42, 36),
+    "hover_bg": (15, 23, 42, 14),
+    "pressed_bg": (15, 23, 42, 24),
+    "scrollbar": (15, 23, 42, 50),
+    "scrollbar_hover": (15, 23, 42, 100),
+    "tooltip_bg": (15, 23, 42, 240),
+    "menu_bg": (255, 255, 255, 250),
+    "shadow": (15, 23, 42, 70),
+}
+
+THEMES = ("dark", "light", "custom")
+
+
+@dataclass
+class Theme:
+    """A resolved theme: base palette + accent + opacity -> colours and QSS tokens."""
+
+    name: str = "dark"                 # "dark" | "light" | "custom" (custom = dark + picked accent)
+    accent_hex: str = DEFAULT_ACCENT
+    opacity: float = 0.92              # 0.4..1.0, scales glass alpha
+    font_family: str = "Segoe UI"
+    colors: dict[str, RGBA] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.opacity = max(0.4, min(1.0, float(self.opacity)))
+        if self.name not in THEMES:
+            self.name = "dark"
+        if not self.accent_hex:
+            self.accent_hex = DEFAULT_ACCENT
+        self.colors = self._resolve()
+
+    # ------------------------------------------------------------------ resolution
+    @property
+    def is_dark(self) -> bool:
+        return self.name != "light"
+
+    def _resolve(self) -> dict[str, RGBA]:
+        base = dict(LIGHT if self.name == "light" else DARK)
+        try:
+            accent = hex_to_rgba(self.accent_hex or DEFAULT_ACCENT)
+        except ValueError:
+            log.warning("theme: invalid accent %r, using default", self.accent_hex)
+            accent = hex_to_rgba(DEFAULT_ACCENT)
+        surface = base["surface"]
+        white, black = (255, 255, 255, 255), (0, 0, 0, 255)
+
+        # Glass alpha follows the opacity slider (0.4..1.0) but never drops so low
+        # that text loses its backdrop: alpha_min ~ 40 % of the authored value.
+        for key in ("glass_top", "glass_bottom", "menu_bg", "tooltip_bg"):
+            c = base[key]
+            base[key] = with_alpha(c, int(c[3] * (0.35 + 0.65 * self.opacity)))
+
+        base["accent"] = accent
+        base["accent_hover"] = mix(accent, white if self.is_dark else black, 0.14)
+        base["accent_pressed"] = mix(accent, black, 0.18)
+        base["accent_soft"] = with_alpha(accent, 38)           # chips, selection, glow fill
+        base["accent_soft_strong"] = with_alpha(accent, 72)
+        base["accent_border"] = with_alpha(accent, 110)
+        # Accent used *as text* must pass AA on the surface (cyan on white does not).
+        base["accent_text"] = ensure_contrast(accent, surface, 4.5)
+        base["on_accent"] = on_color(accent)
+        base["selection_bg"] = with_alpha(accent, 90)
+        # Gradient partner for waveform/buttons: hue-ish shift towards purple (or cyan).
+        partner = hex_to_rgba(ALT_ACCENT if self.accent_hex.upper() != ALT_ACCENT else DEFAULT_ACCENT)
+        base["accent_2"] = mix(accent, partner, 0.55)
+        base["tooltip_text"] = (241, 245, 249, 255)
+        return base
+
+    # ------------------------------------------------------------------ accessors
+    def rgba(self, name: str) -> RGBA:
+        return self.colors[name]
+
+    def tokens(self) -> dict[str, str]:
+        """All ``{{token}}`` values for styles.qss."""
+        t: dict[str, str] = {k: qss_color(v) for k, v in self.colors.items()}
+        t["font_family"] = f'"{self.font_family}"'
+        for k, v in TYPE_SCALE.items():
+            t[f"fs_{k}"] = f"{v}px"
+        for k, v in RADII.items():
+            t[f"r_{k}"] = f"{v}px"
+        for k, v in SPACING.items():
+            t[f"sp_{k}"] = f"{v}px"
+        return t
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"theme": self.name, "accent": self.accent_hex, "opacity": self.opacity}
+
+
+# --------------------------------------------------------------------------- QSS engine
+def unreplaced_tokens(text: str) -> list[str]:
+    """Names of ``{{token}}`` placeholders still present in ``text``."""
+    return sorted(set(_TOKEN_RE.findall(text)))
+
+
+def render_qss(template: str, tokens: dict[str, str]) -> str:
+    """Substitute ``{{name}}`` placeholders. Unknown tokens are left in place and logged
+    (they make Qt drop the rule, which is visible but never fatal)."""
+    missing: set[str] = set()
+
+    def repl(m: re.Match[str]) -> str:
+        key = m.group(1)
+        if key in tokens:
+            return tokens[key]
+        missing.add(key)
+        return m.group(0)
+
+    out = _TOKEN_RE.sub(repl, template)
+    if missing:
+        log.warning("theme: unknown QSS tokens: %s", ", ".join(sorted(missing)))
+    return out
+
+
+def load_template(path: Path = QSS_PATH) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as exc:
+        log.error("theme: cannot read %s: %s", path, exc)
+        return ""
+
+
+def build_stylesheet(theme: Theme, path: Path = QSS_PATH) -> str:
+    return render_qss(load_template(path), theme.tokens())
+
+
+# --------------------------------------------------------------------------- active theme
+_current = Theme()
+_listeners: list[Callable[[Theme], None]] = []
+
+
+def current_theme() -> Theme:
+    return _current
+
+
+def subscribe(callback: Callable[[Theme], None]) -> Callable[[], None]:
+    """Call ``callback(theme)`` after every theme change; returns an unsubscribe fn."""
+    _listeners.append(callback)
+
+    def unsubscribe() -> None:
+        try:
+            _listeners.remove(callback)
+        except ValueError:
+            pass
+
+    return unsubscribe
+
+
+def apply_theme(theme: Theme, app: Any | None = None) -> Theme:
+    """Make ``theme`` current: render the QSS onto the QApplication and notify painters.
+
+    Qt is imported lazily so this module stays importable without PyQt6.
+    """
+    global _current
+    _current = theme
+    if app is None:
+        try:
+            from PyQt6.QtWidgets import QApplication
+
+            app = QApplication.instance()
+        except ImportError:
+            app = None
+    if app is not None:
+        try:
+            app.setStyleSheet(build_stylesheet(theme))
+        except Exception:  # noqa: BLE001 - a styling failure must never kill the UI
+            log.exception("theme: failed to apply stylesheet")
+    for cb in list(_listeners):
+        try:
+            cb(theme)
+        except Exception:  # noqa: BLE001
+            log.exception("theme: listener failed")
+    return theme
+
+
+# --------------------------------------------------------------------------- self-test
+def _self_test() -> int:
+    template = load_template()
+    assert template, "styles.qss missing or empty"
+    declared = set(unreplaced_tokens(template))
+    print(f"styles.qss: {len(template.splitlines())} lines, {len(declared)} distinct tokens")
+    variants = [Theme("dark"), Theme("dark", ALT_ACCENT), Theme("light"),
+                Theme("custom", "#F59E0B", 0.5), Theme("custom", "#FDE68A", 1.0)]
+    for th in variants:
+        css = render_qss(template, th.tokens())
+        left = unreplaced_tokens(css)
+        assert not left, f"{th.name}/{th.accent_hex}: unreplaced tokens {left}"
+        assert css.count("{") == css.count("}"), "unbalanced braces in rendered QSS"
+        surf = th.rgba("surface")
+        checks = {
+            "text": contrast_ratio(th.rgba("text"), surf),
+            "text_secondary": contrast_ratio(th.rgba("text_secondary"), surf),
+            "text_muted": contrast_ratio(th.rgba("text_muted"), surf),
+            "accent_text": contrast_ratio(th.rgba("accent_text"), surf),
+            "on_accent": contrast_ratio(th.rgba("on_accent"), th.rgba("accent")),
+        }
+        for k, v in checks.items():
+            assert v >= 4.5, f"{th.name}/{th.accent_hex}: {k} contrast {v:.2f} < 4.5"
+        print(f"  {th.name:<6} {th.accent_hex:<8} op={th.opacity:.2f}  OK  "
+              + "  ".join(f"{k}={v:.2f}" for k, v in checks.items()))
+    print("theme self-test passed: no unreplaced tokens, all text pairs >= WCAG AA 4.5:1")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_self_test())

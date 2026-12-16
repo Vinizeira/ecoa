@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Local agent/orchestration scratch
+.orca/
+.claude/
+
+# Design working copies (renders and the current .figcraft are versioned)
+design/WhisperFlow.figcraft
+design/Recovery/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Leftovers from removed tooling
+.claude-flow/
