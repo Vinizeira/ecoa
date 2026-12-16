@@ -21,11 +21,6 @@ QtWidgets = pytest.importorskip("PyQt6.QtWidgets")
 from ecoa.ui.windows import DockedWindow  # noqa: E402
 
 
-@pytest.fixture(scope="module")
-def app():
-    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-
-
 def _settings(tmp: str):
     return QtCore.QSettings(os.path.join(tmp, "ecoa-test.ini"), QtCore.QSettings.Format.IniFormat)
 

@@ -18,8 +18,10 @@ toast(msg, level, ms)  in-window toast (tray balloon for warn/error while hidden
 show / hide / isVisible / setVisible
 =====================  ==========================================================
 
-Tray-first: the tray icon is always there; clicking it toggles the window (shown where it
-was last, or near the tray the first time), double-click opens the Full (docked) view.
+Tray-first: the tray icon is always there; clicking it toggles the window, double-click opens
+the Full (docked) view. The Focus view is an "island": the pill only shows while loading,
+listening, transcribing or on error, then lingers ~2 s with the result (or a toast) and hides.
+Its position and size come from the "Posição e tamanho da pílula" menu (QSettings).
 Closing/hiding the window never quits Ecoa; "Sair do Ecoa" in the tray menu does. The first
 time the window is hidden a balloon explains where Ecoa went and how to reopen it.
 
@@ -65,6 +67,10 @@ from .windows import (
     ANCHORS,
     SETTINGS_APP,
     SETTINGS_ORG,
+    ISLAND_POSITION_LABELS,
+    ISLAND_POSITIONS,
+    ISLAND_SIZE_LABELS,
+    ISLAND_SIZES,
     DockedWindow,
     FocusPill,
     SettingsDialog,
@@ -116,6 +122,10 @@ _STATE_UI: dict[str, tuple[str, str]] = {
 #: short labels for the pill (one word, never a sentence)
 _PILL_LABEL = {"loading": "Carregando", "ready": "Pronto", "listening": "Ouvindo", "speaking": "Ouvindo",
                "processing": "Transcrevendo", "error": "Erro"}
+
+#: states that keep the island (Focus pill) on screen; it hides ISLAND_LINGER_MS after leaving them
+_ISLAND_ACTIVE = ("loading", "listening", "speaking", "processing", "error")
+ISLAND_LINGER_MS = 1800
 
 #: preferences emitted by requestSettings (see module docstring)
 PREF_KEYS = ("model_size", "language", "opacity", "theme", "accent", "idle_unload_min",
@@ -172,6 +182,9 @@ class PremiumUI(QObject):
         self._tray_click = QTimer(self)
         self._tray_click.setSingleShot(True)
         self._tray_click.timeout.connect(self._tray_single_click)
+        self._island_linger = QTimer(self)
+        self._island_linger.setSingleShot(True)
+        self._island_linger.timeout.connect(self._sync_island)
         self.gpu_installer = GpuInstaller(self)
         self.gpu_installer.finished.connect(self._on_gpu_finished)
         from .settings_sections import ModelDownloadManager
@@ -319,6 +332,20 @@ class PremiumUI(QObject):
             group.addAction(act)
             self.menu.addAction(act)
             act.triggered.connect(lambda _c=False, v=view: self.set_view(v))
+        self.island_menu = self.menu.addMenu("Posição e tamanho da pílula")
+        self._island_actions: dict[str, QAction] = {}
+        for keys, labels, field in ((ISLAND_POSITIONS, ISLAND_POSITION_LABELS, "position"),
+                                    (tuple(ISLAND_SIZES), ISLAND_SIZE_LABELS, "size")):
+            if field == "size":
+                self.island_menu.addSeparator()
+            group = QActionGroup(self.island_menu)
+            group.setExclusive(True)
+            for key in keys:
+                act = QAction(labels[key], self.island_menu, checkable=True)
+                group.addAction(act)
+                self.island_menu.addAction(act)
+                act.triggered.connect(lambda _c=False, f=field, k=key: self.set_island(**{f: k}))
+                self._island_actions[key] = act
         self.position_menu = self.menu.addMenu("Posição da visão completa")
         pos_group = QActionGroup(self.position_menu)
         pos_group.setExclusive(True)
@@ -411,6 +438,7 @@ class PremiumUI(QObject):
             self.pill.mascot.celebrate()
             self.dock.mascot.celebrate()
             self.dock.empty.mascot.celebrate()
+            self._peek_island()                 # show the result briefly, then hide
         ms = float(getattr(ev, "time_to_text_ms", 0.0) or 0.0) or float(getattr(ev, "latency_ms", 0.0) or 0.0)
         if text and ms > 0:
             self.dock.set_latency(ms)
@@ -450,6 +478,8 @@ class PremiumUI(QObject):
                 and self._view == "docked" and str(msg) in (self._error_message, "")):
             return                                  # the banner / empty state already shows it once
         if self._visible:
+            if self._view == "focus":
+                self._peek_island(int(ms))
             (self.dock if self._view == "docked" else self.pill).toast(str(msg), str(level or "info"), int(ms))
         elif self.tray is not None and str(level).lower() in ("warn", "warning", "error"):
             icon = (QSystemTrayIcon.MessageIcon.Critical if str(level).lower() == "error"
@@ -487,13 +517,10 @@ class PremiumUI(QObject):
         visible = bool(visible)
         changed = visible != self._visible
         self._visible = visible
-        win = self._window(self._view)
         if visible:
-            if not self.pill.has_saved_position and self.tray is not None:
-                self.pill.place_near(self.tray.geometry())
-            self._fade_in(win)
+            self._show_view(self._view)
         else:
-            self.pill.save_position()
+            self._island_linger.stop()
             self._fade_out(self.pill)
             self._fade_out(self.dock)
             if changed:
@@ -517,14 +544,14 @@ class PremiumUI(QObject):
         view = view if view in VIEWS else "focus"
         if view == self._view:
             if self._visible:
-                self._fade_in(self._window(view))
+                self._show_view(view)
             return
         old = self._window(self._view)
         self._view = view
         self._settings.setValue("view", view)
         if self._visible:
             self._fade_out(old)
-            self._fade_in(self._window(view))
+            self._show_view(view)
         self.viewChanged.emit(view)
 
     @guarded
@@ -571,9 +598,41 @@ class PremiumUI(QObject):
         dlg.center_on(parent)
         dlg.open()                 # modal, but does not spin a nested event loop
 
+    @guarded
+    def set_island(self, position: str = "", size: str = "") -> None:
+        """Change (and persist) where the island appears and its size; peek so the user sees it."""
+        self.pill.set_island(position, size)
+        self._peek_island()
+
     # ================================================================== internals
     def _window(self, view: str) -> Any:
         return self.dock if view == "docked" else self.pill
+
+    def _show_view(self, view: str) -> None:
+        if view == "focus":
+            self._peek_island()
+        else:
+            self._fade_in(self.dock)
+
+    def _peek_island(self, ms: int = 0) -> None:
+        """Keep the island up for at least ``ms`` (a result, a toast, an explicit show)."""
+        ms = ms or ISLAND_LINGER_MS
+        if self._island_linger.remainingTime() < ms:
+            self._island_linger.start(int(ms))
+        self._sync_island()
+
+    def _sync_island(self) -> None:
+        """Focus view: the pill is up while dictating (or lingering) and hidden otherwise."""
+        if not self._visible or self._view != "focus":
+            return
+        if self._state in _ISLAND_ACTIVE or self._island_linger.isActive():
+            if not self.pill.isVisible():
+                self.pill.place()                # follows the screen under the mouse
+            self._fade_in(self.pill)
+        elif self.pill.isVisible():
+            self._fade_out(self.pill)
+            self.pill.sentence.clear_all()       # next dictation starts on the keycap hint
+            self.pill.set_has_text(False)
 
     def _fade_in(self, win: Any) -> None:
         if not win.isVisible():
@@ -666,6 +725,10 @@ class PremiumUI(QObject):
             self._error_message = ""
             self.dock.toast_view.dismiss()
             self.pill.toast_view.dismiss()
+        if prev in _ISLAND_ACTIVE and key not in _ISLAND_ACTIVE:
+            self._peek_island()                  # e.g. "Pronto" / no speech: linger, then hide
+        else:
+            self._sync_island()
 
     def _refresh_menu(self) -> None:
         self._act_visible.setText(("Ocultar o Ecoa" if self._visible else "Mostrar o Ecoa")
@@ -676,6 +739,8 @@ class PremiumUI(QObject):
         self._act_mode.setText("Alternar para overlay" if self._mode == "typing" else "Alternar para digitação")
         self._act_focus.setChecked(self._view == "focus")
         self._act_docked.setChecked(self._view == "docked")
+        for key, act in self._island_actions.items():
+            act.setChecked(key in (self.pill.position, self.pill.size_name))
         for anchor, act in self._anchor_actions.items():
             act.setChecked(anchor == self.dock.anchor)
         self._act_copy.setEnabled(bool(self.last_text))
@@ -711,7 +776,10 @@ class PremiumUI(QObject):
 
     @guarded
     def _tray_single_click(self) -> None:
-        self.setVisible(not self._visible)
+        if self._visible and self._view == "focus" and not self.pill.isVisible():
+            self._peek_island()                  # island hidden between dictations: show, not hide
+        else:
+            self.setVisible(not self._visible)
 
     @guarded
     def _on_tray_message_clicked(self) -> None:
@@ -729,7 +797,7 @@ class PremiumUI(QObject):
         gpu_hint.mark_shown(self._settings, kind)
         self.dock.gpu_hint.show_hint(kind)
         if self._visible and self._view == "focus":
-            self.pill.toast("Sua placa NVIDIA pode acelerar o Ecoa — veja a visão completa", "info", 5000)
+            self.toast("Sua placa NVIDIA pode acelerar o Ecoa — veja a visão completa", "info", 5000)
 
     # ------------------------------------------------------------------ updates
     def start_update_check_soon(self, delay_ms: int = 8000) -> bool:
@@ -772,7 +840,7 @@ class PremiumUI(QObject):
         msg = f"Nova versão {info.version} disponível"
         self.dock.update_notice.show_available(info.version)
         if self._visible and self._view == "focus":
-            self.pill.toast(f"{msg} — abra a visão completa", "info", 6000)
+            self.toast(f"{msg} — abra a visão completa", "info", 6000)
         if self.tray is not None:
             self._update_balloon = True
             self.tray.showMessage("Ecoa", f"{msg}. Clique para ver.",
@@ -876,7 +944,6 @@ class PremiumUI(QObject):
 
     @guarded
     def _on_about_to_quit(self) -> None:
-        self.pill.save_position()
         self._settings.sync()
         if self.tray is not None:
             self.tray.hide()     # avoids a "ghost" tray icon on Windows
