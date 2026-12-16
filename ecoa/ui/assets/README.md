@@ -12,4 +12,7 @@ at runtime the same markup is inlined from `ecoa/ui/icons.py` and rendered with
 - Glyphs: `play`, `pause`, `clear` (eraser), `settings`, `dock` (window with side panel = Full
   view), `focus` (pill = Focus mode), `close`, `copy`, `mic` (tray icon), `check` (shown when a
   final transcript settles).
+- `mascot/ecoa-bat-<state>.svg`: the bat mascot (states idle, listening, speaking, processing,
+  success, error, sleeping, waving, peek, hanging), rendered by `ecoa/ui/mascot.py`. If a file is
+  missing the UI paints a simple placeholder bat instead. `ecoa-icon.png` is the tray icon.
 - To regenerate the files after editing `icons.py`, run `py -m ecoa.ui.icons --write`.

@@ -1,9 +1,9 @@
 ; Ecoa - Inno Setup 6 script.   Build: ISCC packaging\ecoa.iss   (or packaging\build.ps1)
 ; Input : dist\Ecoa\            (PyInstaller onedir output)
-; Output: dist\installer\Ecoa-Setup-0.1.0.exe
+; Output: dist\installer\Ecoa-Setup-0.1.1.exe
 
 #define AppName      "Ecoa"
-#define AppVersion   "0.1.0"
+#define AppVersion   "0.1.1"
 #define AppPublisher "Vinizeira"
 #define AppURL       "https://github.com/Vinizeira/ecoa"
 #define AppExe       "Ecoa.exe"
@@ -99,7 +99,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Registry]
 ; HKA = HKCU for per-user installs, HKLM for all-users installs.
-Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: startup
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"" --background"; Flags: uninsdeletevalue; Tasks: startup
 
 [Run]
 ; Optional GPU libraries: run as the original user so they land in *their* %LOCALAPPDATA%\Ecoa\cuda.

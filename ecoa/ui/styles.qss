@@ -321,14 +321,12 @@ QComboBox::drop-down {
     subcontrol-position: center right;
 }
 
-/* CSS triangle: zero-size arrow drawn by its borders (no image asset needed). */
+/* Chevron: a tiny SVG written per colour by theme.chevron_url (the old border-triangle hack
+   rendered as a grey rectangle in Qt). */
 QComboBox::down-arrow {
-    image: none;
-    width: 0px;
-    height: 0px;
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-top: 6px solid {{text_secondary}};
+    image: {{chevron_down}};
+    width: 12px;
+    height: 12px;
     margin-right: {{sp_xs}};
 }
 
@@ -486,4 +484,245 @@ QSpinBox {
 QLineEdit:focus,
 QSpinBox:focus {
     border: 1px solid {{accent}};
+}
+
+/* ------------------------------------------------------------------ v2: containers */
+QWidget#DockHeader,
+QWidget#EmptyState,
+QWidget#SettingsPage,
+QStackedWidget,
+QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+
+/* ------------------------------------------------------------------ keycaps (shortcut chips) */
+QLabel[role="keycap"] {
+    background: {{input_bg}};
+    color: {{text}};
+    border: 1px solid {{input_border}};
+    border-bottom: 3px solid {{input_border}};
+    border-radius: {{r_xs}};
+    padding: 3px 10px;
+    min-width: 12px;
+    font-size: {{fs_small}};
+    font-weight: 700;
+}
+
+QLabel[role="keycap"][size="compact"] {
+    padding: 0px 6px;
+    border-bottom: 2px solid {{input_border}};
+    font-size: {{fs_caption}};
+}
+
+/* ------------------------------------------------------------------ history cards */
+QLabel[role="body"] {
+    font-size: {{fs_body_lg}};
+    color: {{text}};
+    selection-background-color: {{selection_bg}};
+    selection-color: {{text}};
+}
+
+QLabel[role="body"][partial="true"] {
+    color: {{text_muted}};
+    font-style: italic;
+}
+
+QLabel[role="chip"][size="small"] {
+    min-height: 12px;
+    padding: 0px 8px;
+    border-radius: 9px;
+    font-size: {{fs_caption}};
+}
+
+/* ------------------------------------------------------------------ settings navigation */
+QPushButton[role="nav"] {
+    background: transparent;
+    color: {{text_secondary}};
+    border: 1px solid transparent;
+    border-radius: {{r_md}};
+    padding: 10px {{sp_md}};
+    text-align: left;
+    font-weight: 600;
+}
+
+QPushButton[role="nav"]:hover {
+    background: {{hover_bg}};
+    color: {{text}};
+}
+
+QPushButton[role="nav"]:checked {
+    background: {{accent_soft}};
+    color: {{text}};
+    border: 1px solid {{accent_border}};
+}
+
+QPushButton[role="hotkey"] {
+    background: {{input_bg}};
+    color: {{text}};
+    border: 1px solid {{input_border}};
+    border-bottom: 3px solid {{input_border}};
+    border-radius: {{r_sm}};
+    padding: 6px {{sp_md}};
+    font-weight: 700;
+}
+
+QPushButton[role="hotkey"]:hover {
+    border: 1px solid {{accent_border}};
+    border-bottom: 3px solid {{accent_border}};
+}
+
+QPushButton[role="hotkey"][recording="true"] {
+    background: {{accent_soft}};
+    color: {{accent_text}};
+    border: 1px solid {{accent}};
+    border-bottom: 3px solid {{accent}};
+}
+
+QPushButton[role="hotkey"][invalid="true"] {
+    border: 1px solid {{danger}};
+    border-bottom: 3px solid {{danger}};
+}
+
+QLabel[role="error"] {
+    color: {{danger}};
+    font-size: {{fs_small}};
+}
+
+QLabel[role="value"][tone="warning"] {
+    color: {{warning}};
+}
+
+QLabel[role="value"][tone="success"] {
+    color: {{success}};
+}
+
+QLabel[role="value"][tone="muted"] {
+    color: {{text_secondary}};
+}
+
+QLabel[role="caption"][tone="success"] {
+    color: {{success}};
+}
+
+QPushButton[role="swatch"]:disabled {
+    border: 2px solid {{input_border}};
+}
+
+QLabel[role="caption"][tone="danger"] {
+    color: {{danger}};
+}
+
+QLabel[role="caption"][tone="warning"] {
+    color: {{warning}};
+}
+
+/* ------------------------------------------------------------------ v3: review fixes */
+QPushButton[variant="neutral"] {
+    background: {{input_bg}};
+    color: {{text}};
+    border: 1px solid {{input_border}};
+}
+
+QPushButton[variant="neutral"]:hover {
+    background: {{hover_bg}};
+    border: 1px solid {{accent_border}};
+}
+
+QFrame[role="banner"] {
+    background: {{input_bg}};
+    border: 1px solid {{danger}};
+    border-radius: {{r_md}};
+}
+
+QFrame[role="banner"] QLabel {
+    color: {{text}};
+}
+
+/* "Copiar" on a history card */
+QPushButton[role="copy"] {
+    background: {{input_bg}};
+    color: {{text_secondary}};
+    border: 1px solid {{input_border}};
+    border-radius: 10px;
+    padding: 1px 8px;
+    min-height: 18px;
+    font-size: {{fs_caption}};
+    font-weight: 600;
+}
+
+QPushButton[role="copy"]:hover {
+    color: {{text}};
+    border: 1px solid {{accent_border}};
+    background: {{accent_soft}};
+}
+
+QLabel[role="muted"][live="true"] {
+    color: {{accent_text}};
+    font-weight: 700;
+}
+
+/* language chips: one hue per language */
+QLabel[role="chip"][tone="pt"] {
+    color: {{success}};
+    border: 1px solid {{success}};
+    background: {{input_bg}};
+}
+
+QLabel[role="chip"][tone="en"] {
+    color: {{accent_text}};
+    border: 1px solid {{accent_border}};
+    background: {{accent_soft}};
+}
+
+QLabel[role="chip"][tone="es"] {
+    color: {{warning}};
+    border: 1px solid {{warning}};
+    background: {{input_bg}};
+}
+
+QLineEdit {
+    min-height: 20px;
+}
+
+/* ------------------------------------------------------------------ progress bar (downloads) */
+QProgressBar {
+    background: {{input_bg}};
+    border: none;
+    border-radius: 4px;
+    min-height: 8px;
+    max-height: 8px;
+}
+
+QProgressBar::chunk {
+    border-radius: 4px;
+    background: qlineargradient(x1: 0, y1: 0, x2: 1, y2: 0, stop: 0 {{accent}}, stop: 1 {{accent_2}});
+}
+
+/* ------------------------------------------------------------------ settings cards (speech models, vocabulary) */
+QFrame[role="card"] {
+    background: {{input_bg}};
+    border: 1px solid {{input_border}};
+    border-radius: {{r_md}};
+}
+
+QFrame[role="card"][selected="true"] {
+    background: {{accent_soft}};
+    border: 1px solid {{accent}};
+}
+
+QFrame[role="card"] QLabel {
+    background: transparent;
+}
+
+QLabel[role="cardtitle"] {
+    font-weight: 700;
+    color: {{text}};
+}
+
+QLabel[role="caption"][tone="success"] {
+    color: {{success}};
+}
+
+QPushButton[variant="ghost"][tone="danger"] {
+    color: {{danger}};
 }

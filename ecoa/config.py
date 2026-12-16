@@ -33,19 +33,23 @@ class AudioConfig:
     max_segment_s: float = 30.0        # hard cap = Whisper's native 30 s window
     partial_interval_s: float = 1.0    # emit a "partial" window every N s while speaking
     overlap_s: float = 1.0             # overlap carried into the next window on forced cuts
+    auto_stop_silence_s: int = 0       # stop listening after N s without speech (0 = off)
 
 
 @dataclass
 class ModelConfig:
-    model_size: str = "small"          # tiny | base | small | medium | large-v3 | distil-large-v3
-    device: str = "auto"               # "auto" | "cpu" | "cuda"
+    model_size: str = "small"          # catalogue id (ecoa.model_catalog), e.g. small | large-v3-turbo
+    device: str = "auto"               # "auto" (GPU when available) | "cpu" | "cuda"
     compute_type: str = "int8"         # int8 on CPU, float16/int8_float16 on CUDA
     language: str | None = None        # None = auto-detect; e.g. "pt", "en"
+    #: languages automatic detection may choose from (Whisper probabilities restricted to these)
+    auto_languages: list[str] = field(default_factory=lambda: ["en", "pt", "es"])
     beam_size: int = 1                 # greedy for partials; finals use final_beam_size
     final_beam_size: int = 5
     cpu_threads: int = 0               # 0 = let CTranslate2 decide
     use_internal_vad: bool = True      # faster-whisper's bundled Silero VAD on each segment
     initial_prompt: str | None = "Ecoa."  # custom vocabulary / style hint
+    idle_unload_min: int = 15          # free the model after N idle minutes (0 = keep loaded)
 
 
 @dataclass
@@ -56,6 +60,7 @@ class UIConfig:
     font_family: str = "Segoe UI"
     font_size: int = 13
     start_mode: str = "overlay"        # "overlay" | "typing"
+    native_backdrop: bool = False      # experimental Windows acrylic behind the docked window
 
 
 @dataclass
@@ -63,8 +68,22 @@ class HotkeyConfig:
     push_to_talk: str = "<ctrl>+<alt>+<space>"   # hold-to-talk (typing mode)
     toggle_listen: str = "<ctrl>+<alt>+l"        # start/stop continuous listening
     toggle_mode: str = "<ctrl>+<alt>+m"          # overlay <-> typing
-    toggle_visibility: str = "<ctrl>+<alt>+h"
+    toggle_visibility: str = "<ctrl>+<alt>+e"    # show / hide the window (tray-first)
     typing_method: str = "paste"                  # "paste" (clipboard, fast) | "type" (keystrokes)
+
+
+@dataclass
+class TextConfig:
+    remove_fillers: bool = True        # "um", "uh", "é…", "tipo," … (per language)
+    #: custom vocabulary: [{"phrase": "Ecoa", "heard_as": "eco a, ecoá"}]
+    vocabulary: list[dict] = field(default_factory=list)
+    window_title_hint: bool = False    # use the foreground window's project name as a hint
+    ai_cleanup: bool = False           # send TEXT (never audio) to Claude for cleanup
+    ai_model: str = "claude-haiku-5-5"
+    ai_timeout_s: float = 6.0
+
+
+_SECTIONS = ("audio", "model", "ui", "hotkeys", "text")
 
 
 @dataclass
@@ -73,6 +92,7 @@ class AppConfig:
     model: ModelConfig = field(default_factory=ModelConfig)
     ui: UIConfig = field(default_factory=UIConfig)
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
+    text: TextConfig = field(default_factory=TextConfig)
     history_db: Path = APP_DIR / "history.sqlite3"
 
     # ------------------------------------------------------------------ I/O
@@ -83,29 +103,37 @@ class AppConfig:
         if path.exists():
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                for section in ("audio", "model", "ui", "hotkeys"):
+                for section in _SECTIONS:
                     sub = getattr(cfg, section)
                     for k, v in data.get(section, {}).items():
                         if hasattr(sub, k):
                             setattr(sub, k, v)
             except (OSError, ValueError) as exc:  # corrupt config must never block startup
                 print(f"[config] ignoring invalid {path}: {exc}")
+        cfg._migrate()
         cfg._apply_env()
         return cfg
 
+    def _migrate(self) -> None:
+        """Upgrade values written by older versions."""
+        if self.hotkeys.toggle_visibility == "<ctrl>+<alt>+h":     # old default -> new default
+            self.hotkeys.toggle_visibility = HotkeyConfig().toggle_visibility
+
     def save(self) -> None:
         APP_DIR.mkdir(parents=True, exist_ok=True)
-        data = {s: asdict(getattr(self, s)) for s in ("audio", "model", "ui", "hotkeys")}
+        data = {s: asdict(getattr(self, s)) for s in _SECTIONS}
         (APP_DIR / "config.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     def _apply_env(self) -> None:
         """ECOA_* overrides take precedence; WF_* names remain supported as fallbacks."""
-        for section in (self.audio, self.model, self.ui, self.hotkeys):
+        for section in (getattr(self, s) for s in _SECTIONS):
             for f in fields(section):
                 raw = os.environ.get(f"ECOA_{f.name.upper()}", os.environ.get(f"WF_{f.name.upper()}"))
                 if raw is None:
                     continue
                 cur = getattr(section, f.name)
+                if isinstance(cur, (list, dict)):
+                    continue                  # structured values: config.json only
                 if isinstance(cur, bool):
                     val = raw.lower() in ("1", "true", "yes", "on")
                 elif isinstance(cur, int):

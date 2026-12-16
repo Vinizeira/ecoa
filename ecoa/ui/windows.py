@@ -1,66 +1,66 @@
 """
-Top-level windows of the premium UI: Focus pill, Docked window, Settings dialog.
+Top-level windows of the premium UI: Focus pill and Docked window.
 
-* :class:`FocusPill`   - "Focus" mode. A small floating always-on-top pill: status
-  dot + mini waveform + only the latest sentence (elided). It can never take
-  focus (``WindowDoesNotAcceptFocus`` + ``WA_ShowWithoutActivating``), is draggable
-  from any empty area and remembers its position.
-* :class:`DockedWindow` - "Full" mode. A tall frameless glass window anchored to the
-  right (or left) screen edge with the full history, animated scrolling, a header
-  with controls, a resizable inner edge and a responsive layout.
-* :class:`SettingsDialog` - modal glass dialog: opacity (live preview), theme
-  (Dark / Light / Custom accent), model "Performance <-> Precision" slider and
-  language. Values are persisted by :class:`~ecoa.ui.app_window.PremiumUI`.
+* :class:`FocusPill`   - "Focus" mode. A small floating always-on-top pill: mascot + mini
+  waveform + only the latest sentence (elided) or a compact keycap hint. It can never take
+  focus (``WindowDoesNotAcceptFocus`` + ``WA_ShowWithoutActivating``), is draggable from any
+  empty area and remembers its position.
+* :class:`DockedWindow` - "Full" mode. A tall frameless glass window with the whole history
+  (cards), the mascot, an empty state, a footer with latency + model chip.
 
+  Position model (``anchor``): ``float`` (free; geometry persisted), ``left`` / ``right``
+  (snapped to a screen edge, full height) or one of the four corners. Drag it from the
+  header or any empty area: released within ~24 px of a screen's left/right edge it snaps
+  and docks there, otherwise it floats where dropped. All eight edges/corners resize it
+  (within what the current anchor allows). A saved position that ends up off-screen
+  (monitor unplugged) is moved back onto a connected screen.
+
+The settings dialog lives in :mod:`ecoa.ui.settings_dialog` (re-exported here).
 Every window paints its own glass via :class:`GlassPanel`; colours/sizes come from
 ``styles.qss`` (objectName / ``role`` / ``variant`` properties) and the active theme.
 """
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
-from .theme import ALT_ACCENT, DEFAULT_ACCENT, MOTION, current_theme, hex_to_rgba, to_hex
+from .empty_state import CompactHint, EmptyState
+from .history import HistoryList, SmoothScrollArea  # noqa: F401  (SmoothScrollArea re-exported)
+from .mascot import MascotView
+from .settings_dialog import (  # noqa: F401  (re-exported for callers of the old module)
+    ACCENT_SWATCHES,
+    SettingsDialog,
+)
+from .theme import current_theme
 from .ui_components import (
     QT_AVAILABLE,
+    ElidedLabel,
     GlassPanel,
     IconButton,
     StatusDot,
     Toast,
     TranscriptionLabel,
     WaveformVisualizer,
-    apply_drop_shadow,
     enable_native_backdrop,
     guarded,
+    native_backdrop_wanted,
     require_qt,
 )
 
 log = logging.getLogger(__name__)
 
 if QT_AVAILABLE:
-    from PyQt6.QtCore import (
-        QEasingCurve,
-        QPoint,
-        QPropertyAnimation,
-        QRectF,
-        QSettings,
-        Qt,
-        QTimer,
-        pyqtSignal,
-    )
-    from PyQt6.QtGui import QColor, QGuiApplication, QKeySequence, QShortcut
+    from PyQt6.QtCore import QPoint, QRect, QRectF, QSettings, Qt, pyqtSignal
+    from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (
-        QButtonGroup,
-        QColorDialog,
-        QComboBox,
-        QDialog,
         QFrame,
         QHBoxLayout,
         QLabel,
+        QLineEdit,
         QPushButton,
-        QScrollArea,
         QSizePolicy,
-        QSlider,
+        QStackedLayout,
         QVBoxLayout,
         QWidget,
     )
@@ -68,42 +68,21 @@ else:  # pragma: no cover - stand-ins so the module imports without PyQt6
     class QWidget:  # type: ignore[no-redef]
         pass
 
-    class QDialog(QWidget):  # type: ignore[no-redef]
-        pass
-
-    class QScrollArea(QWidget):  # type: ignore[no-redef]
-        pass
-
     def pyqtSignal(*_a: Any, **_k: Any) -> Any:  # type: ignore[no-redef]
         return None
 
 
 SETTINGS_ORG = "Ecoa"
-SETTINGS_APP = "PremiumUI"
-
-#: Performance <-> Precision steps. Figures are approximate for faster-whisper with
-#: int8 on a modern 4-8 core CPU (speed = audio seconds per wall second).
-MODEL_STEPS: list[tuple[str, str, str]] = [
-    ("tiny", "Fastest", "~10x real time on CPU · ~75 MB download · ~0.4 GB RAM. "
-                        "Instant feedback, but misses more words and accents."),
-    ("base", "Fast", "~7x real time · ~145 MB · ~0.5 GB RAM. Good for quick notes in a quiet room."),
-    ("small", "Balanced", "~4x real time · ~480 MB · ~1 GB RAM. Recommended default for dictation."),
-    ("medium", "Accurate", "~2x real time · ~1.5 GB · ~2.5 GB RAM. Noticeably better; a GPU helps."),
-    ("large-v3", "Max precision", "~1x real time on CPU · ~3 GB · ~4.5 GB RAM (int8). "
-                                  "Best accuracy and punctuation; GPU strongly recommended."),
-]
-MODEL_SIZES = [m[0] for m in MODEL_STEPS]
-
-LANGUAGES: list[tuple[str | None, str]] = [
-    (None, "Auto-detect"),
-    ("pt", "Português"),
-    ("en", "English"),
-    ("es", "Español"),
-]
-
-ACCENT_SWATCHES = [DEFAULT_ACCENT, ALT_ACCENT, "#34D399", "#F59E0B", "#F472B6"]
+SETTINGS_APP = os.environ.get("ECOA_SETTINGS_APP", "PremiumUI")   # tests use an isolated store
 
 SHADOW = 12            # painted shadow margin around floating glass (px)
+SNAP_PX = 24           # release this close to a screen's left/right edge -> dock there
+ANCHORS = ("float", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right")
+ANCHOR_LABELS = {
+    "float": "Flutuante", "left": "Ancorar à esquerda", "right": "Ancorar à direita",
+    "top-left": "Canto superior esquerdo", "top-right": "Canto superior direito",
+    "bottom-left": "Canto inferior esquerdo", "bottom-right": "Canto inferior direito",
+}
 
 
 def _set_role(widget: "QWidget", role: str, **props: str) -> "QWidget":
@@ -122,6 +101,10 @@ def _repolish(widget: "QWidget") -> None:
     widget.update()
 
 
+def _screen_areas() -> list["QRect"]:
+    return [s.availableGeometry() for s in QGuiApplication.screens()]
+
+
 def _clamp_to_screens(pos: "QPoint", size: Any) -> "QPoint":
     """Keep a saved position on a connected monitor (monitors can disappear)."""
     center = pos + QPoint(size.width() // 2, size.height() // 2)
@@ -134,16 +117,48 @@ def _clamp_to_screens(pos: "QPoint", size: Any) -> "QPoint":
     return QPoint(area.center().x() - size.width() // 2, area.bottom() - size.height() - 48)
 
 
+def clamp_rect_to_screens(rect: "QRect") -> "QRect":
+    """Return ``rect`` unchanged if enough of it is on a connected screen, else move/shrink it.
+
+    "Enough" = at least 96x48 px of the rectangle (its title area) is visible on some screen.
+    """
+    areas = _screen_areas()
+    if not areas:
+        return rect
+    best = max(areas, key=lambda a: max(0, a.intersected(rect).width()) * max(0, a.intersected(rect).height()))
+    vis = best.intersected(rect)
+    if vis.width() >= 96 and vis.height() >= 48:
+        return rect
+    primary = QGuiApplication.primaryScreen()
+    area = primary.availableGeometry() if primary is not None else areas[0]
+    w = min(rect.width(), area.width() - 24)
+    h = min(rect.height(), area.height() - 24)
+    return QRect(area.center().x() - w // 2, area.center().y() - h // 2, w, h)
+
+
+def screen_for(point: "QPoint", name: str = "") -> Any:
+    """Screen containing ``point``; else the screen called ``name``; else the primary one."""
+    scr = QGuiApplication.screenAt(point)
+    if scr is not None:
+        return scr
+    for s in QGuiApplication.screens():
+        if name and s.name() == name:
+            return s
+    return QGuiApplication.primaryScreen()
+
+
 # =========================================================================== FocusPill
 class FocusPill(QWidget):
     """Floating pill for Focus mode (never takes focus, draggable, position persisted)."""
 
     requestToggleListen = pyqtSignal()
     requestDock = pyqtSignal()
+    requestHide = pyqtSignal()
     requestContextMenu = pyqtSignal(object)      # QPoint (global)
 
-    WIDTH = 440        # glass width; 8 pt grid
+    WIDTH = 520        # glass width; 8 pt grid
     HEIGHT = 48
+    PEEK = 32          # transparent strip above the glass where Eco peeks out
 
     def __init__(self, settings: "QSettings | None" = None) -> None:
         require_qt()
@@ -151,6 +166,9 @@ class FocusPill(QWidget):
         self._settings = settings or QSettings(SETTINGS_ORG, SETTINGS_APP)
         self._drag_offset: QPoint | None = None
         self._dragged = False
+        self._has_text = False
+        self._state = "loading"
+        self.has_saved_position = isinstance(self._settings.value("focus/pos"), QPoint)
         self.setObjectName("FocusPill")
         self.setWindowTitle("Ecoa")
         self.setWindowFlags(
@@ -164,37 +182,75 @@ class FocusPill(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(0, self.PEEK, 0, 0)
         self.panel = GlassPanel(self, radius=self.HEIGHT / 2, shadow_margin=SHADOW)
         outer.addWidget(self.panel)
 
         row = QHBoxLayout(self.panel)
-        row.setContentsMargins(SHADOW + 12, SHADOW + 8, SHADOW + 8, SHADOW + 8 + 2)
-        row.setSpacing(12)
-        self.dot = StatusDot(self.panel)
+        row.setContentsMargins(SHADOW + 14, SHADOW + 6, SHADOW + 8, SHADOW + 6 + 2)
+        row.setSpacing(8)
+        self.dot = StatusDot(self.panel, diameter=8)
+        self.dot.setFixedSize(16, 16)
         self.wave = WaveformVisualizer(18, self.panel, glow=False)
-        self.wave.setFixedSize(72, 24)
+        self.wave.setFixedSize(64, 24)
         self.sentence = TranscriptionLabel(self.panel, single_line=True, font_px=14)
         self.sentence.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.btn_listen = IconButton("play", "Start listening", self.panel, size=32, icon_size=14,
+        self.hint = CompactHint(self.panel)
+        self.state_label = ElidedLabel("Carregando", self.panel, px=12)
+        self.state_label.setFixedWidth(72)
+        self.state_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.btn_listen = IconButton("play", "Começar a ouvir", self.panel, size=32, icon_size=14,
                                      variant="primary")
-        self.btn_dock = IconButton("dock", "Open full view", self.panel, size=32, icon_size=18)
+        self.btn_dock = IconButton("dock", "Abrir a visão completa", self.panel, size=32, icon_size=18)
+        self.btn_hide = IconButton("close", "Ocultar (reabra pela bandeja)", self.panel, size=28,
+                                   icon_size=14)
         row.addWidget(self.dot)
         row.addWidget(self.wave)
+        row.addWidget(self.hint, 1)
         row.addWidget(self.sentence, 1)
+        row.addWidget(self.state_label)
         row.addWidget(self.btn_listen)
         row.addWidget(self.btn_dock)
+        row.addWidget(self.btn_hide)
+        self.sentence.hide()
         self.btn_listen.clicked.connect(lambda *_: self.requestToggleListen.emit())
         self.btn_dock.clicked.connect(lambda *_: self.requestDock.emit())
+        self.btn_hide.clicked.connect(lambda *_: self.requestHide.emit())
 
         self.toast_view = Toast(self.panel)
-        self.setFixedSize(self.WIDTH + 2 * SHADOW, self.HEIGHT + 2 * SHADOW + 2)
+        self.setFixedSize(self.WIDTH + 2 * SHADOW, self.PEEK + self.HEIGHT + 2 * SHADOW + 2)
+        # Eco peeks over the top-left edge of the glass at a readable size (56 px). A child of
+        # the window (not the panel) so it can overlap the strip above the glass.
+        self.mascot = MascotView(56, self, idle_pose="peek", halo=False)
+        self.mascot.move(SHADOW + 14, self.PEEK + SHADOW - 44)
+        self.mascot.raise_()
         self._restore_position()
 
     # ------------------------------------------------------------------ API
     def set_listening(self, listening: bool) -> None:
         self.btn_listen.set_icon("pause" if listening else "play",
-                                 "Pause listening" if listening else "Start listening")
+                                 "Pausar" if listening else "Começar a ouvir")
+
+    def set_has_text(self, has_text: bool) -> None:
+        """Text (partial or final) replaces the keycap hint; empty brings the hint back."""
+        self._has_text = bool(has_text)
+        self._sync_text()
+
+    def _sync_text(self) -> None:
+        show = self._has_text and self._state not in ("loading", "error")
+        self.sentence.setVisible(show)
+        self.hint.setVisible(not show)
+
+    def apply_state(self, key: str, *, label: str = "", model_ready: bool = True,
+                    progress: float | None = None) -> None:
+        self._state = key
+        self.dot.set_state(key if key in ("loading", "ready", "listening", "speaking", "processing",
+                                          "error") else "ready")
+        self.state_label.setText(label)
+        self.hint.set_state(key, model_ready=model_ready, progress=progress)
+        self.mascot.apply_app_state(key)
+        self.mascot.set_standby(key == "ready" and not model_ready)
+        self._sync_text()
 
     def toast(self, msg: str, level: str = "info", ms: int = 2500) -> None:
         rect = self.panel.glass_rect().adjusted(6, 6, -6, -6)
@@ -202,6 +258,7 @@ class FocusPill(QWidget):
 
     def save_position(self) -> None:
         self._settings.setValue("focus/pos", self.pos())
+        self.has_saved_position = True
 
     def _restore_position(self) -> None:
         pos = self._settings.value("focus/pos")
@@ -211,7 +268,17 @@ class FocusPill(QWidget):
         screen = QGuiApplication.primaryScreen()
         if screen is not None:
             area = screen.availableGeometry()
-            self.move(area.center().x() - self.width() // 2, area.bottom() - self.height() - 48)
+            self.move(area.right() - self.width() - 16, area.bottom() - self.height() - 16)
+
+    def place_near(self, anchor: "QRect | None") -> None:
+        """First launch: sit above the taskbar near ``anchor`` (the tray icon's rectangle)."""
+        if self.has_saved_position or anchor is None or anchor.isEmpty():
+            return
+        screen = screen_for(anchor.center())
+        area = screen.availableGeometry() if screen is not None else anchor
+        x = min(max(area.left() + 8, anchor.center().x() - self.width() // 2),
+                area.right() - self.width() - 8)
+        self.move(x, area.bottom() - self.height() - 16)
 
     # ------------------------------------------------------------------ dragging
     @guarded
@@ -233,6 +300,7 @@ class FocusPill(QWidget):
         if event.button() == Qt.MouseButton.LeftButton and self._drag_offset is not None:
             self._drag_offset = None
             if self._dragged:
+                self.move(_clamp_to_screens(self.pos(), self.size()))
                 self.save_position()
             event.accept()
 
@@ -249,79 +317,52 @@ class FocusPill(QWidget):
 
     @guarded
     def closeEvent(self, event: Any) -> None:  # noqa: N802
+        """Alt+F4 only hides: Ecoa keeps running in the tray."""
         self.save_position()
-        super().closeEvent(event)
-
-
-# =========================================================================== smooth scrolling
-class SmoothScrollArea(QScrollArea):
-    """QScrollArea with animated wheel scrolling and stick-to-bottom auto-follow.
-
-    Wheel deltas accumulate into a target value that the scrollbar eases to
-    (220 ms OutCubic), so trackpads and wheels both glide instead of jumping.
-    When new text arrives and the user was already at (or near) the bottom, the
-    view follows it smoothly; if they scrolled up to read, it stays put.
-    """
-
-    STEP_PX = 64
-
-    def __init__(self, parent: "QWidget | None" = None) -> None:
-        super().__init__(parent)
-        self.setWidgetResizable(True)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        bar = self.verticalScrollBar()
-        self._anim = QPropertyAnimation(bar, b"value", self)
-        self._anim.setDuration(220)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._target = bar.value()
-        self._follow = True
-        bar.rangeChanged.connect(self._on_range_changed)
-        bar.valueChanged.connect(self._on_value_changed)
-
-    def scroll_to(self, value: int, duration: int = 220) -> None:
-        bar = self.verticalScrollBar()
-        value = max(bar.minimum(), min(bar.maximum(), int(value)))
-        self._target = value
-        self._anim.stop()
-        self._anim.setDuration(duration)
-        self._anim.setStartValue(bar.value())
-        self._anim.setEndValue(value)
-        self._anim.start()
-
-    def scroll_to_bottom(self) -> None:
-        self.scroll_to(self.verticalScrollBar().maximum(), int(MOTION["slow"]))
-
-    @guarded
-    def wheelEvent(self, event: Any) -> None:  # noqa: N802
-        bar = self.verticalScrollBar()
-        pixel = event.pixelDelta().y()
-        delta = pixel if pixel else event.angleDelta().y() / 120.0 * self.STEP_PX
-        if not delta:
-            event.ignore()
-            return
-        base = self._target if self._anim.state() == QPropertyAnimation.State.Running else bar.value()
-        self.scroll_to(int(base - delta))
-        event.accept()
-
-    @guarded
-    def _on_value_changed(self, value: int) -> None:
-        if self._anim.state() != QPropertyAnimation.State.Running:
-            self._target = value
-        bar = self.verticalScrollBar()
-        self._follow = value >= bar.maximum() - 24
-
-    @guarded
-    def _on_range_changed(self, _lo: int, hi: int) -> None:
-        if self._follow:
-            # Defer one tick so the layout settles before we aim at the new bottom.
-            QTimer.singleShot(0, self.scroll_to_bottom)
+        event.ignore()
+        self.requestHide.emit()
 
 
 # =========================================================================== DockedWindow
+_EDGE_L, _EDGE_R, _EDGE_T, _EDGE_B = 1, 2, 4, 8
+_ALLOWED_EDGES = {
+    "float": _EDGE_L | _EDGE_R | _EDGE_T | _EDGE_B,
+    "left": _EDGE_R, "right": _EDGE_L,
+    "top-left": _EDGE_R | _EDGE_B, "top-right": _EDGE_L | _EDGE_B,
+    "bottom-left": _EDGE_R | _EDGE_T, "bottom-right": _EDGE_L | _EDGE_T,
+}
+
+
+class GripHint(QWidget):
+    """A 32x4 rounded handle at the top-centre of a floating window (subtle 'you can move me')."""
+
+    def __init__(self, parent: "QWidget") -> None:
+        require_qt()
+        super().__init__(parent)
+        self.setFixedSize(32, 4)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def reposition(self) -> None:
+        par = self.parentWidget()
+        if par is not None and isinstance(par, GlassPanel):
+            g = par.glass_rect()
+            self.move(int(g.center().x() - self.width() / 2), int(g.top() + 6))
+            self.raise_()
+
+    @guarded
+    def paintEvent(self, _event: Any) -> None:  # noqa: N802
+        from PyQt6.QtGui import QPainter
+        from .ui_components import qcolor
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor(current_theme().rgba("text_muted"), 110))
+        p.drawRoundedRect(QRectF(self.rect()), 2, 2)
+        p.end()
+
+
 class DockedWindow(QWidget):
-    """Full mode: tall glass window docked to a screen edge with the whole history."""
+    """Full mode: glass window with the whole history; movable, dockable and resizable."""
 
     requestToggleListen = pyqtSignal()
     requestFocusView = pyqtSignal()
@@ -330,27 +371,33 @@ class DockedWindow(QWidget):
     requestClear = pyqtSignal()
     requestHide = pyqtSignal()
     requestToggleMode = pyqtSignal()
+    requestPickMic = pyqtSignal()
+    requestPositionMenu = pyqtSignal(object)     # QPoint (global) below the pin button
     requestContextMenu = pyqtSignal(object)      # QPoint (global)
+    anchorChanged = pyqtSignal(str)
 
-    MIN_W, MAX_W, DEFAULT_W = 320, 720, 400
-    EDGE_GAP = 12      # distance from the screen edge (px)
+    MIN_W, MAX_W, DEFAULT_W = 320, 1100, 440
+    MIN_H, MAX_H, DEFAULT_H = 320, 1600, 680
+    EDGE_GAP = 12      # visible distance between docked glass and the screen edge (px)
     GRIP = 8           # resize hot zone width (px)
-    COMPACT_BELOW = 380
+    COMPACT_BELOW = 440
 
     def __init__(self, settings: "QSettings | None" = None) -> None:
         require_qt()
         super().__init__(None)
         self._settings = settings or QSettings(SETTINGS_ORG, SETTINGS_APP)
-        self._side = str(self._settings.value("dock/side", "right") or "right")
-        self._side = self._side if self._side in ("left", "right") else "right"
-        try:
-            self._width = int(self._settings.value("dock/width", self.DEFAULT_W))
-        except (TypeError, ValueError):
-            self._width = self.DEFAULT_W
-        self._width = max(self.MIN_W, min(self.MAX_W, self._width))
-        self._resizing = False
-        self._resize_origin = (0, 0)
+        self._anchor = "right"
+        self._width, self._height = self.DEFAULT_W, self.DEFAULT_H      # glass size
+        self._float_rect = QRect()                                      # glass rect when floating
+        self._screen_name = ""
+        self._drag: QPoint | None = None
+        self._dragging = False
+        self._resize_mask = 0
+        self._resize_origin: tuple[QRect, QPoint] | None = None
+        self._backdrop_wanted = False
         self._backdrop_tried = False
+        self._has_content = False
+        self._compact = False
         self._margin = SHADOW + 4
 
         self.setObjectName("DockedWindow")
@@ -361,7 +408,8 @@ class DockedWindow(QWidget):
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        # Appears without stealing focus; a click still focuses it (needed for Ctrl+,).
+        self.setAutoFillBackground(False)
+        # Appears without stealing focus; a click still focuses it (needed for Ctrl+, / Ctrl+C).
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setMouseTracking(True)
 
@@ -371,10 +419,15 @@ class DockedWindow(QWidget):
         self.panel.setMouseTracking(True)
         outer.addWidget(self.panel)
         self._build()
+        self._load_geometry()
 
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self.requestSettings.emit,
                   context=Qt.ShortcutContext.WindowShortcut)
-        self.reanchor()
+        app = QGuiApplication.instance()
+        if app is not None:       # monitors come and go: keep the window on a connected screen
+            app.screenRemoved.connect(lambda *_: self._apply_geometry())
+            app.screenAdded.connect(lambda *_: self._apply_geometry())
+        self._apply_geometry()
 
     # ------------------------------------------------------------------ construction
     def _build(self) -> None:
@@ -382,37 +435,66 @@ class DockedWindow(QWidget):
         self._root.setSpacing(12)
         self._apply_margins()
 
-        # Header: status + title on the left, controls on the right.
-        header = QHBoxLayout()
+        # Header: mascot + title/status on the left, a few controls on the right (rest in "more").
+        self.header = QWidget(self.panel)
+        self.header.setObjectName("DockHeader")
+        header = QHBoxLayout(self.header)
+        header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
-        self.dot = StatusDot(self.panel)
+        self.mascot = MascotView(40, self.header)
         titles = QVBoxLayout()
-        titles.setSpacing(0)
+        titles.setSpacing(2)
         self.title = _set_role(QLabel("Ecoa"), "title")
-        self.state_label = _set_role(QLabel("Loading…"), "caption")
+        state_row = QHBoxLayout()
+        state_row.setSpacing(6)
+        self.dot = StatusDot(self.header, diameter=8)
+        self.dot.setFixedSize(16, 16)
+        self.state_label = ElidedLabel("Carregando", self.header, px=12)
+        state_row.addWidget(self.dot)
+        state_row.addWidget(self.state_label, 1)
         titles.addWidget(self.title)
-        titles.addWidget(self.state_label)
-        header.addWidget(self.dot)
-        header.addLayout(titles)
-        header.addStretch(1)
-        self.btn_listen = IconButton("play", "Start listening", self.panel, size=36, icon_size=16,
+        titles.addLayout(state_row)
+        header.addWidget(self.mascot)
+        header.addLayout(titles, 1)
+        self.btn_listen = IconButton("play", "Começar a ouvir", self.header, size=36, icon_size=16,
                                      variant="primary")
-        self.btn_copy = IconButton("copy", "Copy last transcript", self.panel)
-        self.btn_clear = IconButton("clear", "Clear history", self.panel)
-        self.btn_focus = IconButton("focus", "Switch to Focus pill", self.panel)
-        self.btn_settings = IconButton("settings", "Settings (Ctrl+,)", self.panel)
-        self.btn_close = IconButton("close", "Hide", self.panel)
-        for b in (self.btn_listen, self.btn_copy, self.btn_clear, self.btn_focus,
-                  self.btn_settings, self.btn_close):
+        self.btn_copy = IconButton("copy", "Copiar o último trecho", self.header)
+        self.btn_settings = IconButton("settings", "Configurações (Ctrl+,)", self.header)
+        self.btn_more = IconButton("more", "Mais opções (posição, pílula, limpar…)", self.header)
+        self.btn_close = IconButton("close", "Ocultar (reabra pela bandeja)", self.header)
+        for b in (self.btn_listen, self.btn_copy, self.btn_settings, self.btn_more, self.btn_close):
             header.addWidget(b)
-        self._root.addLayout(header)
+        self._root.addWidget(self.header)
 
         self.btn_listen.clicked.connect(lambda *_: self.requestToggleListen.emit())
         self.btn_copy.clicked.connect(lambda *_: self.requestCopy.emit())
-        self.btn_clear.clicked.connect(lambda *_: self.requestClear.emit())
-        self.btn_focus.clicked.connect(lambda *_: self.requestFocusView.emit())
+        self.btn_more.clicked.connect(lambda *_: self.requestContextMenu.emit(
+            self.btn_more.mapToGlobal(QPoint(0, self.btn_more.height() + 4))))
         self.btn_settings.clicked.connect(lambda *_: self.requestSettings.emit())
         self.btn_close.clicked.connect(lambda *_: self.requestHide.emit())
+
+        # Error banner (only when there is history; the empty state carries the message itself).
+        self.banner = _set_role(QFrame(self.panel), "banner")
+        bl = QHBoxLayout(self.banner)
+        bl.setContentsMargins(12, 8, 8, 8)
+        bl.setSpacing(8)
+        self.banner_text = QLabel("")
+        self.banner_text.setWordWrap(True)
+        self.banner_retry = QPushButton("Tentar de novo")
+        self.banner_retry.setProperty("variant", "ghost")
+        self.banner_retry.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.banner_retry.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.banner_retry.clicked.connect(lambda *_: self.requestToggleListen.emit())
+        self.banner_mic = QPushButton("Escolher microfone")
+        self.banner_mic.setProperty("variant", "ghost")
+        self.banner_mic.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.banner_mic.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.banner_mic.clicked.connect(lambda *_: self.requestPickMic.emit())
+        bl.addWidget(self.banner_text, 1)
+        bl.addWidget(self.banner_retry)
+        bl.addWidget(self.banner_mic)
+        self.banner.hide()
+        self._root.addWidget(self.banner)
 
         self.wave = WaveformVisualizer(40, self.panel)
         self.wave.setFixedHeight(44)
@@ -422,17 +504,27 @@ class DockedWindow(QWidget):
         sep.setFixedHeight(1)
         self._root.addWidget(sep)
 
-        self.scroll = SmoothScrollArea(self.panel)
-        content = QWidget()
-        content.setObjectName("HistoryContent")
-        col = QVBoxLayout(content)
-        col.setContentsMargins(0, 4, 12, 4)    # right gap keeps text clear of the scrollbar
-        col.setSpacing(0)
-        self.history = TranscriptionLabel(content, single_line=False, font_px=16)
-        col.addWidget(self.history)
-        col.addStretch(1)
-        self.scroll.setWidget(content)
-        self._root.addWidget(self.scroll, 1)
+        self.search = QLineEdit(self.panel)
+        self.search.setPlaceholderText("Buscar no histórico…")
+        self.search.setClearButtonEnabled(True)
+        self.search.setAccessibleName("Buscar no histórico")
+        self.search.hide()
+        self._root.addWidget(self.search)
+
+        # Body: empty state until there is history.
+        body = QWidget(self.panel)
+        self._stack = QStackedLayout(body)
+        self._stack.setContentsMargins(0, 0, 0, 0)
+        self.empty = EmptyState(body, mascot_size=144)
+        self.history = HistoryList(body)
+        self._stack.addWidget(self.empty)
+        self._stack.addWidget(self.history)
+        self._stack.setCurrentWidget(self.empty)
+        self.history.contentChanged.connect(self._on_content)
+        self.search.textChanged.connect(self.history.set_filter)
+        self.empty.requestToggleListen.connect(self.requestToggleListen.emit)
+        self.empty.requestPickMic.connect(self.requestPickMic.emit)
+        self._root.addWidget(body, 1)
 
         footer = QHBoxLayout()
         footer.setSpacing(8)
@@ -441,16 +533,24 @@ class DockedWindow(QWidget):
         self.mode_chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.mode_chip.clicked.connect(lambda *_: self.requestToggleMode.emit())
         self.lang_chip = _set_role(QLabel("AUTO"), "chip", tone="neutral")
-        self.lang_chip.setToolTip("Detected language")
-        self.latency = _set_role(QLabel("—"), "muted")
-        self.latency.setToolTip("Time from end of speech to text")
+        self.lang_chip.setToolTip("Idioma detectado")
+        self.latency = _set_role(QLabel(""), "muted")
+        self.latency.setToolTip("Tempo do fim da fala até o texto")
+        self.latency.hide()                    # nothing to show until the first final
+        self.model_chip = _set_role(QLabel("—"), "chip", tone="neutral")
+        self.model_chip.setToolTip("Modelo ativo")
         footer.addWidget(self.mode_chip)
         footer.addWidget(self.lang_chip)
         footer.addStretch(1)
         footer.addWidget(self.latency)
+        footer.addWidget(self.model_chip)
         self._root.addLayout(footer)
 
         self.toast_view = Toast(self.panel)
+        # Subtle "this window floats" cue: a small grab handle on the top edge.
+        self.grip_hint = GripHint(self.panel)
+        self.grip_hint.hide()
+        self._on_content(False)
 
     def _apply_margins(self) -> None:
         m = self.panel.shadow_margin
@@ -458,97 +558,333 @@ class DockedWindow(QWidget):
 
     # ------------------------------------------------------------------ API
     @property
-    def side(self) -> str:
-        return self._side
+    def anchor(self) -> str:
+        return self._anchor
 
-    def set_side(self, side: str) -> None:
-        self._side = "left" if side == "left" else "right"
-        self._settings.setValue("dock/side", self._side)
-        self.reanchor()
+    @property
+    def side(self) -> str:                        # kept for older callers
+        return "left" if "left" in self._anchor else "right"
+
+    def set_anchor(self, anchor: str, *, screen: Any = None) -> None:
+        """Dock to an edge/corner, or ``float`` to leave the window where it is."""
+        if anchor not in ANCHORS:
+            return
+        if anchor == "float":
+            self._float_rect = self._glass_global_rect()      # freeze where it is now
+        elif screen is not None:
+            self._screen_name = screen.name()
+        self._anchor = anchor
+        self._settings.setValue("dock/anchor", anchor)
+        self._save_geometry()
+        self._apply_geometry()
+        self.anchorChanged.emit(anchor)
+
+    def set_side(self, side: str) -> None:        # kept for older callers
+        self.set_anchor("left" if side == "left" else "right")
+
+    def set_corner(self, corner: str) -> None:
+        self.set_anchor(corner)
 
     def set_listening(self, listening: bool) -> None:
         self.btn_listen.set_icon("pause" if listening else "play",
-                                 "Pause listening" if listening else "Start listening")
+                                 "Pausar" if listening else "Começar a ouvir")
 
     def set_mode(self, mode: str) -> None:
         typing = mode == "typing"
-        self.mode_chip.setText("TYPING" if typing else "OVERLAY")
-        self.mode_chip.setToolTip("Text is typed into the focused app — click to switch" if typing
-                                  else "Text stays in Ecoa — click to switch to typing")
+        self.mode_chip.setText("DIGITAÇÃO" if typing else "OVERLAY")
+        self.mode_chip.setToolTip("O texto é digitado no app em foco — clique para alternar" if typing
+                                  else "O texto fica no Ecoa — clique para digitar nos outros apps")
 
     def set_latency(self, ms: float) -> None:
         if ms <= 0:
-            self.latency.setText("—")
+            self.latency.hide()
             return
+        self.latency.show()
         self.latency.setText(f"{ms:,.0f} ms" if ms < 10_000 else f"{ms / 1000:.1f} s")
 
     def set_language(self, lang: str | None) -> None:
         self.lang_chip.setText((lang or "auto").upper())
+
+    def set_model_chip(self, text: str, tooltip: str = "") -> None:
+        self.model_chip.setText(text or "—")
+        self.model_chip.setToolTip(tooltip or "Modelo ativo")
+
+    def apply_state(self, key: str, *, label: str, tooltip: str, model_ready: bool = True,
+                    progress: float | None = None, message: str = "") -> None:
+        self.dot.set_state(key if key in ("loading", "ready", "listening", "speaking", "processing",
+                                          "error") else "ready")
+        self.state_label.setText(label)
+        self.state_label.setToolTip(tooltip)
+        self.mascot.apply_app_state(key)
+        self.mascot.set_standby(key == "ready" and not model_ready)
+        self.empty.set_state(key, model_ready=model_ready, message=message, progress=progress)
+        self._state_key = key
+        self.banner_text.setText(message or "Algo deu errado.")
+        self._sync_banner()
+
+    def _sync_banner(self) -> None:
+        # Error wins: the banner (history view) / empty state (no history) is the one place it shows.
+        self.banner.setVisible(getattr(self, "_state_key", "") == "error" and self._has_content)
+
+    def set_shortcut_hint(self, combo: str) -> None:
+        self.empty.set_shortcut(combo)
 
     def toast(self, msg: str, level: str = "info", ms: int = 2500) -> None:
         g = self.panel.glass_rect()
         rect = QRectF(g.left() + 16, g.top() + 64, g.width() - 32, 40)
         self.toast_view.popup(msg, level, ms, rect)
 
-    def reanchor(self) -> None:
-        """Snap to the configured edge of the current screen (full available height)."""
-        screen = self.screen() if self.isVisible() else None
-        screen = screen or QGuiApplication.primaryScreen()
+    @guarded
+    def _on_content(self, has: bool) -> None:
+        self._has_content = bool(has)
+        self._stack.setCurrentWidget(self.history if has else self.empty)
+        self.mascot.setVisible(bool(has))        # the big mascot of the empty state replaces it
+        self.btn_copy.setVisible(bool(has) and not self._compact)
+        self.search.setVisible(bool(has))
+        if not has:
+            self.search.clear()
+        self._sync_banner()
+
+    # ------------------------------------------------------------------ native backdrop
+    def set_native_backdrop(self, wanted: bool) -> None:
+        self._backdrop_wanted = bool(wanted)
+
+    # ------------------------------------------------------------------ geometry
+    def _glass_global_rect(self) -> "QRect":
+        m = self.panel.shadow_margin
+        g = self.geometry()
+        return QRect(g.left() + m, g.top() + m, g.width() - 2 * m, g.height() - 2 * m - (2 if m else 0))
+
+    def _set_glass_rect(self, glass: "QRect") -> None:
+        m = self.panel.shadow_margin
+        self.setGeometry(glass.left() - m, glass.top() - m, glass.width() + 2 * m,
+                         glass.height() + 2 * m + (2 if m else 0))
+
+    def _target_screen(self) -> Any:
+        if self.isVisible():
+            return screen_for(self.geometry().center(), self._screen_name)
+        for s in QGuiApplication.screens():
+            if self._screen_name and s.name() == self._screen_name:
+                return s
+        return QGuiApplication.primaryScreen()
+
+    def _apply_geometry(self) -> None:
+        """Place the window for the current anchor (clamped to a connected screen)."""
+        screen = self._target_screen()
         if screen is None:
             return
         area = screen.availableGeometry()
-        m = self.panel.shadow_margin
-        gap = max(0, self.EDGE_GAP - m)            # shadow margin already spaces it out
-        w = self._width + 2 * m
-        h = area.height() - 2 * gap
-        x = area.left() + gap if self._side == "left" else area.right() - w - gap + 1
-        self.setGeometry(x, area.top() + gap, w, h)
+        gap = self.EDGE_GAP
+        max_w, max_h = area.width() - 2 * gap, area.height() - 2 * gap
+        if self._anchor == "float":
+            r = QRect(self._float_rect)
+            if r.isEmpty():
+                r = QRect(0, 0, self._width, self._height)
+                r.moveCenter(area.center())
+            r.setWidth(max(self.MIN_W, min(r.width(), self.MAX_W)))
+            r.setHeight(max(self.MIN_H, min(r.height(), self.MAX_H)))
+            r = clamp_rect_to_screens(r)
+            self._float_rect = r
+            self._set_glass_rect(r)
+        else:
+            w = max(self.MIN_W, min(self._width, self.MAX_W, max_w))
+            full = self._anchor in ("left", "right")
+            h = max_h if full else max(self.MIN_H, min(self._height, self.MAX_H, max_h))
+            x = area.left() + gap if "left" in self._anchor else area.right() - w - gap + 1
+            y = area.bottom() - h - gap + 1 if self._anchor.startswith("bottom") else area.top() + gap
+            self._set_glass_rect(QRect(x, y, w, h))
         self._update_responsive()
+
+    def reanchor(self) -> None:                   # kept for older callers
+        self._apply_geometry()
+
+    def _save_geometry(self) -> None:
+        s = self._settings
+        s.setValue("dock/anchor", self._anchor)
+        s.setValue("dock/width", self._width)
+        s.setValue("dock/height", self._height)
+        s.setValue("dock/screen", self._screen_name)
+        r = self._float_rect
+        s.setValue("dock/float", [r.x(), r.y(), r.width(), r.height()] if not r.isEmpty() else [])
+
+    def _load_geometry(self) -> None:
+        s = self._settings
+        anchor = str(s.value("dock/anchor", "") or "")
+        if anchor not in ANCHORS:                 # migrate the older side/corner keys
+            corner = str(s.value("dock/corner", "") or "")
+            side = str(s.value("dock/side", "right") or "right")
+            anchor = corner if corner.startswith("bottom") else ("left" if side == "left" else "right")
+        self._anchor = anchor
+
+        def as_int(value: Any, default: int) -> int:
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return default
+
+        self._width = max(self.MIN_W, min(self.MAX_W, as_int(s.value("dock/width", self.DEFAULT_W), self.DEFAULT_W)))
+        self._height = max(self.MIN_H, min(self.MAX_H, as_int(s.value("dock/height", self.DEFAULT_H), self.DEFAULT_H)))
+        self._screen_name = str(s.value("dock/screen", "") or "")
+        raw = s.value("dock/float")
+        try:
+            vals = [int(v) for v in raw] if raw else []
+        except (TypeError, ValueError):
+            vals = []
+        if len(vals) == 4 and vals[2] > 0 and vals[3] > 0:
+            self._float_rect = QRect(*vals)
 
     # ------------------------------------------------------------------ responsive layout
     def _update_responsive(self) -> None:
-        compact = self._width < self.COMPACT_BELOW
-        self.state_label.setVisible(not compact)
-        self.btn_copy.setVisible(not compact)
+        compact = self.panel.glass_rect().width() < self.COMPACT_BELOW
+        self._compact = compact
+        self.btn_copy.setVisible(self._has_content and not compact)
         self.lang_chip.setVisible(not compact)
+        self.grip_hint.setVisible(self._anchor == "float")
+        self.grip_hint.reposition()
 
-    # ------------------------------------------------------------------ edge resize
-    def _on_grip(self, x: float) -> bool:
+    # ------------------------------------------------------------------ drag / resize
+    def _edges_at(self, pos: "QPoint") -> int:
         g = self.panel.glass_rect()
-        edge = g.left() if self._side == "right" else g.right()
-        return abs(x - edge) <= self.GRIP
+        allowed = _ALLOWED_EDGES.get(self._anchor, 0)
+        x, y, mask = float(pos.x()), float(pos.y()), 0
+        near_v = g.top() - self.GRIP <= y <= g.bottom() + self.GRIP
+        near_h = g.left() - self.GRIP <= x <= g.right() + self.GRIP
+        if near_v and abs(x - g.left()) <= self.GRIP:
+            mask |= _EDGE_L
+        if near_v and abs(x - g.right()) <= self.GRIP:
+            mask |= _EDGE_R
+        if near_h and abs(y - g.top()) <= self.GRIP:
+            mask |= _EDGE_T
+        if near_h and abs(y - g.bottom()) <= self.GRIP:
+            mask |= _EDGE_B
+        return mask & allowed
+
+    @staticmethod
+    def _cursor_for(mask: int) -> Any:
+        horiz, vert = mask & (_EDGE_L | _EDGE_R), mask & (_EDGE_T | _EDGE_B)
+        if horiz and vert:
+            diag_back = (mask & _EDGE_L and mask & _EDGE_T) or (mask & _EDGE_R and mask & _EDGE_B)
+            return Qt.CursorShape.SizeFDiagCursor if diag_back else Qt.CursorShape.SizeBDiagCursor
+        if horiz:
+            return Qt.CursorShape.SizeHorCursor
+        if vert:
+            return Qt.CursorShape.SizeVerCursor
+        return Qt.CursorShape.ArrowCursor
 
     @guarded
     def mousePressEvent(self, event: Any) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton and self._on_grip(event.position().x()):
-            self._resizing = True
-            self._resize_origin = (int(event.globalPosition().x()), self._width)
-            event.accept()
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
             return
-        super().mousePressEvent(event)
+        mask = self._edges_at(event.position().toPoint())
+        gp = event.globalPosition().toPoint()
+        if mask:
+            self._resize_mask = mask
+            self._resize_origin = (self._glass_global_rect(), gp)
+        else:                                      # empty area / header: move the window
+            self._drag = gp - self.frameGeometry().topLeft()
+            self._dragging = False
+        event.accept()
 
     @guarded
     def mouseMoveEvent(self, event: Any) -> None:  # noqa: N802
-        if self._resizing:
-            dx = int(event.globalPosition().x()) - self._resize_origin[0]
-            if self._side == "right":
-                dx = -dx                               # dragging the left edge leftwards grows it
-            self._width = max(self.MIN_W, min(self.MAX_W, self._resize_origin[1] + dx))
-            self.reanchor()
+        gp = event.globalPosition().toPoint()
+        left = bool(event.buttons() & Qt.MouseButton.LeftButton)
+        if left and self._resize_mask and self._resize_origin is not None:
+            self._do_resize(gp)
             event.accept()
             return
-        grip = self._on_grip(event.position().x())
-        self.setCursor(Qt.CursorShape.SizeHorCursor if grip else Qt.CursorShape.ArrowCursor)
+        if left and self._drag is not None:
+            if not self._dragging:
+                if (gp - self.frameGeometry().topLeft() - self._drag).manhattanLength() < 4:
+                    return
+                self._dragging = True
+                if self._anchor != "float":        # leaving the dock: keep size, become free
+                    self._float_rect = self._glass_global_rect()
+                    self._anchor = "float"
+            self.move(gp - self._drag)
+            event.accept()
+            return
+        self.setCursor(self._cursor_for(self._edges_at(event.position().toPoint())))
         super().mouseMoveEvent(event)
+
+    def _do_resize(self, gp: "QPoint") -> None:
+        assert self._resize_origin is not None
+        r0, p0 = self._resize_origin
+        d = gp - p0
+        m = self._resize_mask
+        left, top, right, bottom = r0.left(), r0.top(), r0.right(), r0.bottom()
+        if m & _EDGE_L:
+            left = min(left + d.x(), right - self.MIN_W + 1)
+            left = max(left, right - self.MAX_W + 1)
+        if m & _EDGE_R:
+            right = max(right + d.x(), left + self.MIN_W - 1)
+            right = min(right, left + self.MAX_W - 1)
+        if m & _EDGE_T:
+            top = min(top + d.y(), bottom - self.MIN_H + 1)
+            top = max(top, bottom - self.MAX_H + 1)
+        if m & _EDGE_B:
+            bottom = max(bottom + d.y(), top + self.MIN_H - 1)
+            bottom = min(bottom, top + self.MAX_H - 1)
+        new = QRect(left, top, right - left + 1, bottom - top + 1)
+        if self._anchor == "float":
+            self._float_rect = new
+        else:
+            self._width = new.width()
+            if self._anchor not in ("left", "right"):
+                self._height = new.height()
+        self._apply_geometry()
 
     @guarded
     def mouseReleaseEvent(self, event: Any) -> None:  # noqa: N802
-        if self._resizing:
-            self._resizing = False
-            self._settings.setValue("dock/width", self._width)
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mouseReleaseEvent(event)
+            return
+        if self._resize_mask:
+            self._resize_mask, self._resize_origin = 0, None
+            if self._anchor == "float":
+                self._float_rect = self._glass_global_rect()
+            self._save_geometry()
+            event.accept()
+            return
+        if self._drag is not None:
+            dragged = self._dragging
+            self._drag, self._dragging = None, False
+            if dragged:
+                self._finish_drag(event.globalPosition().toPoint())
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+    def _finish_drag(self, cursor: "QPoint") -> None:
+        """Dropped: snap to a screen's left/right edge when within SNAP_PX, else float here."""
+        glass = self._glass_global_rect()
+        screen = screen_for(cursor, self._screen_name)
+        area = screen.availableGeometry() if screen is not None else glass
+        if abs(glass.left() - area.left()) <= SNAP_PX:
+            self.set_anchor("left", screen=screen)
+        elif abs(area.right() - glass.right()) <= SNAP_PX:
+            self.set_anchor("right", screen=screen)
+        else:
+            self._float_rect = glass
+            self._anchor = "float"
+            self._screen_name = screen.name() if screen is not None else ""
+            self._apply_geometry()                 # clamps if dropped (mostly) off-screen
+            self._save_geometry()
+            self.anchorChanged.emit("float")
+        self.update()
+
+    @guarded
+    def mouseDoubleClickEvent(self, event: Any) -> None:  # noqa: N802
+        """Double-click on the header (not on a button) hides the window."""
+        if event.button() == Qt.MouseButton.LeftButton:
+            hdr = self.header.geometry()
+            hdr.moveTopLeft(self.header.parentWidget().mapTo(self, hdr.topLeft()))
+            if hdr.contains(event.position().toPoint()):
+                self.requestHide.emit()
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
 
     @guarded
     def contextMenuEvent(self, event: Any) -> None:  # noqa: N802
@@ -556,24 +892,42 @@ class DockedWindow(QWidget):
         event.accept()
 
     @guarded
+    def resizeEvent(self, event: Any) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.grip_hint.reposition()
+
+    @guarded
+    def closeEvent(self, event: Any) -> None:  # noqa: N802
+        """Alt+F4 only hides: Ecoa keeps running in the tray."""
+        self._save_geometry()
+        event.ignore()
+        self.requestHide.emit()
+
+    @guarded
     def showEvent(self, event: Any) -> None:  # noqa: N802
         super().showEvent(event)
         if not self._backdrop_tried:
             self._backdrop_tried = True
             self._try_backdrop()
-        self.reanchor()
+        self._apply_geometry()
+
+    @guarded
+    def hideEvent(self, event: Any) -> None:  # noqa: N802
+        self._save_geometry()
+        super().hideEvent(event)
 
     def _try_backdrop(self) -> None:
-        """Real acrylic behind the glass when Windows allows it (see enable_native_backdrop).
+        """Real acrylic behind the glass - opt-in only (Settings toggle or ECOA_BACKDROP=1).
 
-        The blur covers the whole window rectangle, so with a backdrop the painted
-        shadow margin is dropped and the glass radius matches DWM's 8 px corners.
+        Off by default: layered translucent windows with DWM acrylic can leave trails and
+        flicker on some GPUs. The blur covers the whole window rectangle, so with a backdrop
+        the painted shadow margin is dropped and the glass radius matches DWM's 8 px corners.
         """
-        if not bool(self._settings.value("ui/native_backdrop", True, type=bool)):
+        if not native_backdrop_wanted(self._backdrop_wanted):
             return
         th = current_theme()
         tint = th.rgba("surface")
-        backend = enable_native_backdrop(self, th.is_dark, (tint[0], tint[1], tint[2], 90))
+        backend = enable_native_backdrop(self, th.is_dark, (tint[0], tint[1], tint[2], 90), enabled=True)
         if backend == "none":
             return
         log.info("ui: docked window backdrop = %s", backend)
@@ -581,297 +935,3 @@ class DockedWindow(QWidget):
         self.panel.set_shadow_margin(0)
         self.panel.set_radius(8)
         self._apply_margins()
-
-
-# =========================================================================== SettingsDialog
-class SettingsDialog(QDialog):
-    """Modal glass settings dialog.
-
-    Signals
-    -------
-    previewChanged(dict)  - live preview while editing ({"opacity", "theme", "accent"});
-                            re-emitted with the original values on Cancel/Esc.
-    saved(dict)           - full values on Save ({"model_size", "language", "opacity",
-                            "theme", "accent"}); ``language`` is None for auto-detect.
-    """
-
-    previewChanged = pyqtSignal(object)
-    saved = pyqtSignal(object)
-
-    WIDTH = 440
-
-    def __init__(self, values: dict[str, Any], parent: "QWidget | None" = None) -> None:
-        require_qt()
-        super().__init__(parent)
-        self._orig = dict(values)
-        self._accent = str(values.get("accent") or DEFAULT_ACCENT)
-        self._drag: QPoint | None = None
-        self.setObjectName("SettingsDialog")
-        self.setWindowTitle("Ecoa settings")
-        self.setModal(True)
-        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint
-                            | Qt.WindowType.WindowStaysOnTopHint)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 24, 24, 32)       # room for the drop shadow
-        self.panel = GlassPanel(self, radius=20, shadow_margin=0)
-        # Static content -> a real QGraphicsDropShadowEffect is affordable here.
-        apply_drop_shadow(self.panel, blur=40, dy=12)
-        outer.addWidget(self.panel)
-        self._build(values)
-        self.setFixedWidth(self.WIDTH + 48)
-        self.adjustSize()
-
-    # ------------------------------------------------------------------ construction
-    def _build(self, values: dict[str, Any]) -> None:
-        lay = QVBoxLayout(self.panel)
-        lay.setContentsMargins(24, 20, 24, 24)
-        lay.setSpacing(16)
-
-        head = QHBoxLayout()
-        head.addWidget(_set_role(QLabel("Settings"), "title"))
-        head.addStretch(1)
-        close = IconButton("close", "Close (Esc)", self.panel)
-        close.clicked.connect(lambda *_: self.reject())
-        head.addWidget(close)
-        lay.addLayout(head)
-
-        # --- Appearance -------------------------------------------------------
-        lay.addWidget(_set_role(QLabel("APPEARANCE"), "heading"))
-        op_row = QHBoxLayout()
-        op_row.addWidget(QLabel("Opacity"))
-        op_row.addStretch(1)
-        self.opacity_value = _set_role(QLabel(), "value")
-        op_row.addWidget(self.opacity_value)
-        lay.addLayout(op_row)
-        self.opacity = QSlider(Qt.Orientation.Horizontal)
-        self.opacity.setRange(40, 100)
-        self.opacity.setPageStep(5)
-        self.opacity.setValue(int(round(float(values.get("opacity", 0.92)) * 100)))
-        self.opacity.setAccessibleName("Window opacity")
-        lay.addWidget(self.opacity)
-
-        lay.addWidget(QLabel("Theme"))
-        seg = _set_role(QFrame(), "segmented")
-        seg_lay = QHBoxLayout(seg)
-        seg_lay.setContentsMargins(4, 4, 4, 4)
-        seg_lay.setSpacing(4)
-        self.theme_group = QButtonGroup(self)
-        self.theme_group.setExclusive(True)
-        self._theme_buttons: dict[str, QPushButton] = {}
-        for key, label in (("dark", "Dark"), ("light", "Light"), ("custom", "Custom")):
-            b = _set_role(QPushButton(label), "segment")
-            b.setCheckable(True)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.theme_group.addButton(b)
-            seg_lay.addWidget(b, 1)
-            self._theme_buttons[key] = b
-        theme = str(values.get("theme") or "dark")
-        self._theme_buttons.get(theme, self._theme_buttons["dark"]).setChecked(True)
-        lay.addWidget(seg)
-
-        self.accent_row = QWidget()
-        acc = QHBoxLayout(self.accent_row)
-        acc.setContentsMargins(0, 0, 0, 0)
-        acc.setSpacing(8)
-        acc.addWidget(_set_role(QLabel("Accent"), "caption"))
-        acc.addStretch(1)
-        self.swatch_group = QButtonGroup(self)
-        self.swatch_group.setExclusive(True)
-        self._swatches: dict[str, QPushButton] = {}
-        for hx in ACCENT_SWATCHES:
-            sw = _set_role(QPushButton(), "swatch")
-            sw.setCheckable(True)
-            sw.setCursor(Qt.CursorShape.PointingHandCursor)
-            sw.setToolTip(hx)
-            # Dynamic, data-driven fill (the swatch's own colour); frame lives in QSS.
-            sw.setStyleSheet(f"QPushButton[role=\"swatch\"] {{ background: {hx}; }}")
-            sw.clicked.connect(lambda _c=False, h=hx: self._set_accent(h))
-            self.swatch_group.addButton(sw)
-            acc.addWidget(sw)
-            self._swatches[hx.upper()] = sw
-        pick = _set_role(QPushButton("Pick…"), "segment")
-        pick.setProperty("variant", "ghost")
-        pick.setCursor(Qt.CursorShape.PointingHandCursor)
-        pick.clicked.connect(lambda *_: self._pick_accent())
-        acc.addWidget(pick)
-        lay.addWidget(self.accent_row)
-
-        # --- Transcription ----------------------------------------------------
-        sep = _set_role(QFrame(), "separator")
-        sep.setFixedHeight(1)
-        lay.addWidget(sep)
-        lay.addWidget(_set_role(QLabel("TRANSCRIPTION"), "heading"))
-        model_row = QHBoxLayout()
-        model_row.addWidget(QLabel("Model"))
-        model_row.addStretch(1)
-        self.model_value = _set_role(QLabel(), "value")
-        model_row.addWidget(self.model_value)
-        lay.addLayout(model_row)
-        self.model = QSlider(Qt.Orientation.Horizontal)
-        self.model.setRange(0, len(MODEL_STEPS) - 1)
-        self.model.setPageStep(1)
-        self.model.setTickPosition(QSlider.TickPosition.TicksBelow)
-        self.model.setTickInterval(1)
-        self.model.setAccessibleName("Performance to precision")
-        size = str(values.get("model_size") or "small")
-        self.model.setValue(MODEL_SIZES.index(size) if size in MODEL_SIZES else 2)
-        lay.addWidget(self.model)
-        ends = QHBoxLayout()
-        ends.addWidget(_set_role(QLabel("⚡ Performance"), "muted"))
-        ends.addStretch(1)
-        ends.addWidget(_set_role(QLabel("Precision ◎"), "muted"))
-        lay.addLayout(ends)
-        self.model_desc = _set_role(QLabel(), "description")
-        self.model_desc.setWordWrap(True)
-        self.model_desc.setMinimumHeight(36)
-        lay.addWidget(self.model_desc)
-
-        lang_row = QHBoxLayout()
-        lang_row.addWidget(QLabel("Language"))
-        lang_row.addStretch(1)
-        self.language = QComboBox()
-        self.language.setMinimumWidth(180)
-        for code, label in LANGUAGES:
-            self.language.addItem(label, code)
-        cur_lang = values.get("language")
-        cur_lang = None if cur_lang in (None, "", "auto") else str(cur_lang)
-        idx = next((i for i, (c, _l) in enumerate(LANGUAGES) if c == cur_lang), 0)
-        self.language.setCurrentIndex(idx)
-        lang_row.addWidget(self.language)
-        lay.addLayout(lang_row)
-
-        # --- Footer -------------------------------------------------------------
-        foot = QHBoxLayout()
-        foot.setSpacing(8)
-        foot.addStretch(1)
-        cancel = QPushButton("Cancel")
-        cancel.setProperty("variant", "ghost")
-        cancel.clicked.connect(lambda *_: self.reject())
-        save = QPushButton("Save")
-        save.setProperty("variant", "primary")
-        save.setDefault(True)
-        save.setAutoDefault(True)
-        save.clicked.connect(lambda *_: self._save())
-        foot.addWidget(cancel)
-        foot.addWidget(save)
-        lay.addLayout(foot)
-
-        self.opacity.valueChanged.connect(lambda *_: self._on_preview())
-        self.theme_group.buttonClicked.connect(lambda *_: self._on_theme_clicked())
-        self.model.valueChanged.connect(lambda *_: self._update_model_label())
-        self._sync_swatches()
-        self._update_model_label()
-        self._update_opacity_label()
-        self.accent_row.setVisible(self.theme_key() == "custom")
-
-    # ------------------------------------------------------------------ values
-    def theme_key(self) -> str:
-        for key, b in self._theme_buttons.items():
-            if b.isChecked():
-                return key
-        return "dark"
-
-    def values(self) -> dict[str, Any]:
-        theme = self.theme_key()
-        return {
-            "model_size": MODEL_SIZES[self.model.value()],
-            "language": self.language.currentData(),
-            "opacity": round(self.opacity.value() / 100.0, 2),
-            "theme": theme,
-            # Dark / Light ship with the signature cyan; Custom = dark glass + picked accent.
-            "accent": self._accent if theme == "custom" else DEFAULT_ACCENT,
-        }
-
-    def _preview_values(self) -> dict[str, Any]:
-        v = self.values()
-        return {"opacity": v["opacity"], "theme": v["theme"], "accent": v["accent"]}
-
-    # ------------------------------------------------------------------ handlers
-    @guarded
-    def _on_preview(self) -> None:
-        self._update_opacity_label()
-        self.previewChanged.emit(self._preview_values())
-
-    @guarded
-    def _on_theme_clicked(self) -> None:
-        custom = self.theme_key() == "custom"
-        self.accent_row.setVisible(custom)
-        self.adjustSize()
-        self._on_preview()
-
-    @guarded
-    def _set_accent(self, hx: str) -> None:
-        try:
-            hex_to_rgba(hx)
-        except ValueError:
-            return
-        self._accent = hx.upper()
-        self._sync_swatches()
-        self._on_preview()
-
-    @guarded
-    def _pick_accent(self) -> None:
-        initial = QColor(self._accent)
-        color = QColorDialog.getColor(initial, self, "Accent colour")
-        if color.isValid():
-            self._set_accent(to_hex((color.red(), color.green(), color.blue())))
-
-    def _sync_swatches(self) -> None:
-        sw = self._swatches.get(self._accent.upper())
-        if sw is not None:
-            sw.setChecked(True)
-        else:  # a picked colour: uncheck all preset swatches
-            self.swatch_group.setExclusive(False)
-            for b in self._swatches.values():
-                b.setChecked(False)
-            self.swatch_group.setExclusive(True)
-
-    def _update_model_label(self) -> None:
-        name, tag, desc = MODEL_STEPS[self.model.value()]
-        self.model_value.setText(f"{name} · {tag}")
-        self.model_desc.setText(desc)
-
-    def _update_opacity_label(self) -> None:
-        self.opacity_value.setText(f"{self.opacity.value()}%")
-
-    @guarded
-    def _save(self) -> None:
-        self.saved.emit(self.values())
-        self.accept()
-
-    @guarded
-    def reject(self) -> None:
-        """Esc / Cancel / close: revert any live preview, then close."""
-        self.previewChanged.emit({k: self._orig.get(k) for k in ("opacity", "theme", "accent")})
-        super().reject()
-
-    # ------------------------------------------------------------------ dragging (frameless)
-    @guarded
-    def mousePressEvent(self, event: Any) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            event.accept()
-
-    @guarded
-    def mouseMoveEvent(self, event: Any) -> None:  # noqa: N802
-        if self._drag is not None and event.buttons() & Qt.MouseButton.LeftButton:
-            self.move(event.globalPosition().toPoint() - self._drag)
-            event.accept()
-
-    @guarded
-    def mouseReleaseEvent(self, event: Any) -> None:  # noqa: N802
-        self._drag = None
-
-    def center_on(self, widget: "QWidget | None") -> None:
-        """Centre over ``widget`` if visible, else over the primary screen."""
-        self.adjustSize()
-        if widget is not None and widget.isVisible():
-            c = widget.frameGeometry().center()
-        else:
-            screen = QGuiApplication.primaryScreen()
-            if screen is None:
-                return
-            c = screen.availableGeometry().center()
-        self.move(c.x() - self.width() // 2, c.y() - self.height() // 2)

@@ -6,6 +6,9 @@ faster-whisper>=1.0.3       # CTranslate2 backend, INT8 on CPU; bundles Silero V
 webrtcvad-wheels>=2.0.11    # prebuilt webrtcvad (no MSVC needed on Windows); optional: energy-VAD fallback
 pynput>=1.7.6               # global hotkeys + keyboard injection
 pyperclip>=1.8.2            # optional: clipboard for "paste" typing (built-in fallbacks exist)
+sherpa-onnx>=2.0.4          # Parakeet / Nemotron / SenseVoice speech models (CPU, ONNX Runtime)
+anthropic>=2.21             # optional "Limpeza com IA" (sends text only, off by default)
+keyring>=25                 # stores the Anthropic API key in Windows Credential Manager
 
 # Optional NVIDIA GPU (~20x faster: ~0.1 s previews vs ~2.3 s on CPU with "small").
 # The app registers these wheels' DLL folders itself, no system CUDA install needed:
