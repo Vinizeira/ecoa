@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.6 - 2026-12-16
+
+### Changed
+- Ecoa is now open source under the GNU GPL v3.0 (previously MIT), matching the license of its
+  PyQt6 GUI toolkit.
+- Design, brand and marketing working files are no longer part of the repository.
+- Installers are published on the source repository's own Releases page, and the in-app updater
+  now checks [Vinizeira/ecoa](https://github.com/Vinizeira/ecoa/releases/latest). The separate
+  `ecoa-releases` repository is retired.
+- Internal refactor into layers (domain, application, infrastructure, runtime); typed settings
+  with JSON persistence and environment overrides. No change in behaviour.
+
+### Added
+- A 2-minute demo video in the README.
+
 ## 0.1.5 - 2026-12-16
 
 ### Changed

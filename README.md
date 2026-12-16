@@ -8,13 +8,22 @@
   <img src="https://img.shields.io/badge/faster--whisper-CTranslate2-orange?style=for-the-badge" alt="faster-whisper" />
   <img src="https://img.shields.io/badge/sherpa--onnx-Models-5C6BC0?style=for-the-badge" alt="sherpa-onnx" />
   <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6?style=for-the-badge" alt="Windows" />
-  <img src="https://img.shields.io/badge/Version-0.1.5-8A2BE2?style=for-the-badge" alt="Version 0.1.5" />
+  <img src="https://img.shields.io/badge/Version-0.1.6-8A2BE2?style=for-the-badge" alt="Version 0.1.6" />
+  <img src="https://img.shields.io/badge/License-GPL%20v3-blue?style=for-the-badge" alt="License: GPL v3" />
   <img src="https://img.shields.io/badge/Status-In%20Development-yellow?style=for-the-badge" alt="Status: In Development" />
 </p>
 
 <p align="center">
   <img src="docs/images/readme-hero.png" alt="Ecoa voice dictation for Windows" width="100%">
 </p>
+
+---
+
+## 🎬 Demo
+
+https://github.com/user-attachments/assets/542594f9-ec1d-4e0c-a46b-dcc03bc32240
+
+<p align="center"><sub>2-minute walkthrough: the real app transcribing on a local GPU, the overlay and typing modes, the docked view and privacy. Can't see the player? <a href="https://raw.githubusercontent.com/Vinizeira/ecoa/develop/docs/media/ecoa-launch.mp4">Download the MP4</a>.</sub></p>
 
 ---
 
@@ -133,21 +142,13 @@ Models are downloaded into the local Ecoa data directory and verified before use
 ```text
 ecoa/
 ├── ecoa/
-│   ├── main.py             # Orchestrator and thread coordination
-│   ├── audio.py            # PortAudio capture, VAD, and segmentation
-│   ├── transcriber.py      # faster-whisper and sherpa-onnx backends
-│   ├── model_catalog.py    # Model sources, sizes, and verification
-│   ├── model_download.py   # Verified model downloads
-│   ├── gpu_setup.py        # On-demand NVIDIA DLL setup
-│   ├── postprocess.py      # Final and partial text cleanup
-│   ├── vocabulary.py       # Custom words and filler handling
-│   ├── ai_cleanup.py       # Optional text-only Claude cleanup
-│   ├── typer.py            # Clipboard paste or keystroke injection
-│   ├── hotkeys.py          # Global shortcuts and push-to-talk
-│   ├── storage.py          # SQLite history and search
-│   ├── config.py           # Local configuration
-│   ├── gui.py              # Classic overlay
-│   └── ui/                 # Premium Focus/Docked interface
+│   ├── application/        # Use cases, ports, contracts, and typed settings
+│   ├── domain/              # Pure text and vocabulary rules
+│   ├── infrastructure/    # Audio, models, persistence, input, updates, OS adapters
+│   ├── presentation/      # Classic overlay
+│   ├── runtime/           # Pipeline coordinator and worker-thread lifecycle
+│   ├── ui/                # Premium Focus/Docked interface
+│   └── main.py            # CLI and desktop composition root
 ├── packaging/              # PyInstaller and Inno Setup files
 ├── docs/                   # Installation and technical documentation
 ├── tests/                  # Dictation-quality and component tests
@@ -162,7 +163,7 @@ ecoa/
 
 ### Windows installer
 
-Download the latest `Ecoa-Setup-x.y.z.exe` from the [Releases](https://github.com/Vinizeira/ecoa-releases/releases/latest) page and run it. Installers are published to the public `ecoa-releases` repository; the source repository is private.
+Download the latest `Ecoa-Setup-x.y.z.exe` from the [Releases](https://github.com/Vinizeira/ecoa/releases/latest) page and run it. Installed copies check the same page for updates.
 
 The current installer is unsigned, so Windows SmartScreen may display a warning. The app is installed per user and does not require administrator privileges.
 
@@ -251,7 +252,9 @@ Update check: when the installed app opens, it asks `api.github.com` for the lat
 
 ## 📄 License
 
-Ecoa is licensed under the [MIT License](LICENSE).
+Ecoa is free software, licensed under the [GNU General Public License v3.0](LICENSE). You may use, study, share and modify it; distributed copies and modified versions must stay under the GPL v3 and include their source code.
+
+Ecoa's GUI is built with [PyQt6](https://www.riverbankcomputing.com/software/pyqt/) (GPL v3). Speech models are downloaded on demand and keep their own licenses (MIT, CC-BY-4.0, NVIDIA Open Model License and others), shown in Settings next to each model. The optional NVIDIA DLLs are downloaded from NVIDIA's own packages under NVIDIA's license.
 
 ---
 

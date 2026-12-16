@@ -15,8 +15,8 @@ from PyInstaller.utils.win32.versioninfo import (
 )
 
 ROOT = Path(SPECPATH).resolve().parent                    # repo root (SPECPATH = this folder)
-VERSION = (0, 1, 5, 0)
-VERSION_STR = "0.1.5"
+VERSION = (0, 1, 6, 0)
+VERSION_STR = "0.1.6"
 
 # ---------------------------------------------------------------- version resource
 version_info = VSVersionInfo(
@@ -28,7 +28,7 @@ version_info = VSVersionInfo(
             StringStruct("FileDescription", "Ecoa - transcrição de voz em tempo real"),
             StringStruct("FileVersion", VERSION_STR),
             StringStruct("InternalName", "Ecoa"),
-            StringStruct("LegalCopyright", "Copyright (c) 2026 Vinizeira. MIT License."),
+            StringStruct("LegalCopyright", "Copyright (c) 2026 Vinizeira. GPL-3.0 License."),
             StringStruct("OriginalFilename", "Ecoa.exe"),
             StringStruct("ProductName", "Ecoa"),
             StringStruct("ProductVersion", VERSION_STR),

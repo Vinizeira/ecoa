@@ -1,5 +1,5 @@
 """
-Update notice + controller for the premium UI (see :mod:`ecoa.updater` for the network side).
+Update notice + controller for the premium UI (see :mod:`ecoa.infrastructure.updater` for the network side).
 
 * :class:`UpdateNotice`     - a non-blocking card in the docked window: "Nova versão X
   disponível" with "Baixar e instalar", "Ver novidades", "Agora não" and "Pular esta versão";
@@ -14,7 +14,8 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from ecoa import __version__, updater
+from ecoa import __version__
+from ecoa.infrastructure import updater
 
 from .ui_components import QT_AVAILABLE, guarded, require_qt
 
