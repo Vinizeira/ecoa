@@ -1,5 +1,7 @@
 # 🎙️ Ecoa
 
+<p align="left"><b>🇺🇸 English</b> | <a href="README.pt-BR.md">🇧🇷 Português</a></p>
+
 > Real-time, private voice dictation for Windows — hold a hotkey or listen continuously, then see the transcript or type it into the active application.
 
 <p align="left">
