@@ -28,7 +28,7 @@ version_info = VSVersionInfo(
             StringStruct("FileDescription", "Ecoa - transcrição de voz em tempo real"),
             StringStruct("FileVersion", VERSION_STR),
             StringStruct("InternalName", "Ecoa"),
-            StringStruct("LegalCopyright", "Copyright (c) 2026 Vinizeira. MIT License."),
+            StringStruct("LegalCopyright", "Copyright (c) 2026 Vinizeira. GPL-3.0 License."),
             StringStruct("OriginalFilename", "Ecoa.exe"),
             StringStruct("ProductName", "Ecoa"),
             StringStruct("ProductVersion", VERSION_STR),

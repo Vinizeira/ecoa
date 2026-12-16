@@ -22,7 +22,7 @@ GitHub Actions a partir dele (workflow `Release`).
 O assistente abre em português se o Windows estiver em português; caso contrário, em inglês.
 
 1. **Bem-vindo** – apresentação do Ecoa. Clique em **Avançar**.
-2. **Licença** – licença MIT (software livre). Marque **Aceito o acordo** e clique em **Avançar**.
+2. **Licença** – licença GNU GPL v3 (software livre). Marque **Aceito o acordo** e clique em **Avançar**.
 3. **Pasta de destino** – por padrão `C:\Users\<você>\AppData\Local\Programs\Ecoa`. A instalação é
    **por usuário e não pede senha de administrador**. (Se você abrir o instalador como administrador,
    uma janela pergunta se quer instalar só para você ou para todos os usuários.)
