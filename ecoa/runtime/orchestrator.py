@@ -108,6 +108,7 @@ class Orchestrator:
         self._ptt_active = False
         self._last_final = ""                    # for overlap de-dup + prompt context
         self._last_final_text: str | None = None # for "copy last"
+        self._last_final_at = 0.0                # its created_at (history key)
         self._partials_enabled = True            # disabled automatically under overload
         self._slow_streak = 0
         self._live_typing_utterances: set[int] = set()
@@ -577,6 +578,7 @@ class Orchestrator:
     def copy_last(self) -> None:
         if self._last_final_text:
             QApplication.clipboard().setText(self._last_final_text)
+            self.store.keep(self._last_final_at)
             self.bridge.toast.emit("Último trecho copiado", "info")
 
     # ================================================================ pipeline
@@ -663,6 +665,7 @@ class Orchestrator:
 
         self._last_final = (self._last_final + " " + ev.text).strip()[-1000:]
         self._last_final_text = ev.text
+        self._last_final_at = ev.created_at
         self._touch()
         try:
             self.store.add(ev, self.mode)

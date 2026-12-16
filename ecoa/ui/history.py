@@ -39,7 +39,7 @@ if QT_AVAILABLE:
         QVariantAnimation,
         pyqtSignal,
     )
-    from PyQt6.QtGui import QIcon, QPainter
+    from PyQt6.QtGui import QIcon, QKeySequence, QPainter
     from PyQt6.QtWidgets import (
         QApplication,
         QFrame,
@@ -149,6 +149,7 @@ class HistoryCard(QFrame):
         require_qt()
         super().__init__(parent)
         self.uid = uid
+        self.ts = 0.0                    # created_at of the stored entry (history key)
         self.final = False
         self._hover = 0.0
         self._settle = 1.0               # 1 = at rest; animates 0 -> 1 after a final lands
@@ -223,6 +224,7 @@ class HistoryCard(QFrame):
 
     def set_final(self, text: str, ts: float | None, language: str | None) -> None:
         self.final = True
+        self.ts = float(ts or 0.0)
         self.body.setProperty("partial", "false")
         self.body.setText(text)
         self.time_label.setProperty("live", "false")
@@ -270,6 +272,9 @@ class HistoryCard(QFrame):
             if event.type() == QEvent.Type.FocusIn:
                 self._focused = True
                 self.btn_copy.show()
+            elif (event.type() == QEvent.Type.KeyPress and event.matches(QKeySequence.StandardKey.Copy)
+                  and self.body.hasSelectedText()):
+                self.copied.emit(self.body.selectedText())      # Ctrl+C on a selection counts too
             elif event.type() == QEvent.Type.FocusOut:
                 self._focused = False
                 if self._hover < 0.05:
@@ -375,6 +380,7 @@ class HistoryList(SmoothScrollArea):
 
     contentChanged = pyqtSignal(bool)        # True when there is anything to show
     copied = pyqtSignal(str)
+    keepRequested = pyqtSignal(float)        # created_at of a copied entry: exempt from auto-delete
 
     MAX_CARDS = 300
 
@@ -414,6 +420,7 @@ class HistoryList(SmoothScrollArea):
     def _new_card(self, uid: int) -> HistoryCard:
         card = HistoryCard(uid, self.widget())
         card.copied.connect(self.copied.emit)
+        card.copied.connect(lambda _t, c=card: c.ts and self.keepRequested.emit(c.ts))
         self._col.insertWidget(self._col.count() - 1, card)       # before the trailing stretch
         card.play_enter()
         return card
@@ -462,6 +469,21 @@ class HistoryList(SmoothScrollArea):
             old.deleteLater()
         if not had:
             self.contentChanged.emit(True)
+
+    @guarded
+    def remove_entries(self, stamps: Any) -> None:
+        """Drop the final cards whose `ts` is in `stamps` (entries purged from the history)."""
+        stamps = set(stamps)
+        gone = [c for c in self._cards if c.ts in stamps]
+        for c in gone:
+            i = self._cards.index(c)
+            self._cards.pop(i)
+            self._finals.pop(i)
+            self._col.removeWidget(c)
+            c.hide()
+            c.deleteLater()
+        if gone and not self.has_content():
+            self.contentChanged.emit(False)
 
     def _drop_partial(self) -> None:
         if self._partial is not None:
