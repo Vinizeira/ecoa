@@ -4,8 +4,8 @@ Top-level windows of the premium UI: Focus pill and Docked window.
 * :class:`FocusPill`   - "Focus" mode, shown like an island: a small always-on-top pill
   (mascot + mini waveform + the live sentence or a compact keycap hint) that PremiumUI shows
   only while dictating and briefly after. It can never take focus
-  (``WindowDoesNotAcceptFocus`` + ``WA_ShowWithoutActivating``); its screen position
-  (:data:`ISLAND_POSITIONS`) and size (:data:`ISLAND_SIZES`) are persisted.
+  (``WindowDoesNotAcceptFocus`` + ``WA_ShowWithoutActivating``). It always sits top-centre of
+  the screen under the cursor; its width is free (drag a side edge) and persisted.
 * :class:`DockedWindow` - "Full" mode. A tall frameless glass window with the whole history
   (cards), the mascot, an empty state, a footer with latency + model chip.
 
@@ -85,23 +85,47 @@ ANCHOR_LABELS = {
     "bottom-left": "Canto inferior esquerdo", "bottom-right": "Canto inferior direito",
 }
 
-ISLAND_POSITIONS = ("top-center", "top-left", "top-right", "bottom-center", "bottom-left", "bottom-right")
-ISLAND_POSITION_LABELS = {
-    "top-center": "Em cima, no centro", "top-left": "Em cima, à esquerda",
-    "top-right": "Em cima, à direita", "bottom-center": "Embaixo, no centro",
-    "bottom-left": "Embaixo, à esquerda", "bottom-right": "Embaixo, à direita",
-}
-ISLAND_SIZES = {"normal": 520, "small": 360}       # glass width (px)
-ISLAND_SIZE_LABELS = {"normal": "Pílula normal", "small": "Pílula pequena"}
+ISLAND_MIN_W, ISLAND_MAX_W, ISLAND_DEFAULT_W = 360, 760, 520    # glass width (px)
+ISLAND_FULL_W = 440        # below this the state label is hidden (the dot tells the state)
+ISLAND_GRIP_W = 10         # width of the draggable strip on each side edge
 
 
-def island_origin(area: "QRect", width: int, height: int, position: str, margin: int = 8) -> "QPoint":
-    """Top-left of a ``width`` x ``height`` window at ``position`` inside ``area``."""
-    vertical, _, horizontal = position.partition("-")
-    x = {"left": area.left() + margin,
-         "right": area.right() + 1 - width - margin}.get(horizontal, area.left() + (area.width() - width) // 2)
-    y = area.top() + margin if vertical == "top" else area.bottom() + 1 - height - margin
-    return QPoint(x, y)
+def clamp_island_width(width: int) -> int:
+    return max(ISLAND_MIN_W, min(ISLAND_MAX_W, int(width)))
+
+
+def island_origin(area: "QRect", width: int, margin: int = 8) -> "QPoint":
+    """Top-left of a ``width``-wide island: horizontally centred at the top of ``area``."""
+    return QPoint(area.left() + (area.width() - width) // 2, area.top() + margin)
+
+
+class _IslandGrip(QWidget):
+    """Invisible strip on a side edge of the island: drag to resize (the island stays centred)."""
+
+    def __init__(self, pill: "FocusPill", sign: int) -> None:
+        super().__init__(pill)
+        self._pill, self._sign, self._origin = pill, sign, None
+        self.setCursor(Qt.CursorShape.SizeHorCursor)
+
+    @guarded
+    def mousePressEvent(self, event: Any) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._origin = (event.globalPosition().x(), self._pill.glass_width)
+            event.accept()
+
+    @guarded
+    def mouseMoveEvent(self, event: Any) -> None:  # noqa: N802
+        if self._origin is not None:
+            x0, w0 = self._origin       # centred island: each edge moves half the width change
+            self._pill.set_island_width(w0 + 2 * self._sign * (event.globalPosition().x() - x0), save=False)
+            event.accept()
+
+    @guarded
+    def mouseReleaseEvent(self, event: Any) -> None:  # noqa: N802
+        if self._origin is not None:
+            self._origin = None
+            self._pill.set_island_width(self._pill.glass_width)     # persist
+            event.accept()
 
 
 def _set_role(widget: "QWidget", role: str, **props: str) -> "QWidget":
@@ -156,7 +180,7 @@ def screen_for(point: "QPoint", name: str = "") -> Any:
 
 # =========================================================================== FocusPill
 class FocusPill(QWidget):
-    """Island pill for Focus mode (never takes focus; position and size persisted)."""
+    """Island pill for Focus mode (never takes focus; fixed top-centre, free width persisted)."""
 
     requestToggleListen = pyqtSignal()
     requestDock = pyqtSignal()
@@ -172,10 +196,7 @@ class FocusPill(QWidget):
         self._settings = settings or QSettings(SETTINGS_ORG, SETTINGS_APP)
         self._has_text = False
         self._state = "loading"
-        position = str(self._settings.value("island/position", "top-center") or "")
-        self.position = position if position in ISLAND_POSITIONS else "top-center"
-        size = str(self._settings.value("island/size", "normal") or "")
-        self.size_name = size if size in ISLAND_SIZES else "normal"
+        self.glass_width = ISLAND_DEFAULT_W
         self.setObjectName("FocusPill")
         self.setWindowTitle("Ecoa")
         self.setWindowFlags(
@@ -231,7 +252,12 @@ class FocusPill(QWidget):
         self.mascot = MascotView(56, self, idle_pose="peek", halo=False)
         self.mascot.move(SHADOW + 14, self.PEEK + SHADOW - 44)
         self.mascot.raise_()
-        self.set_island(self.position, self.size_name)
+        self._grips = (_IslandGrip(self, -1), _IslandGrip(self, 1))
+        try:
+            saved = int(self._settings.value("island/width", ISLAND_DEFAULT_W))
+        except (TypeError, ValueError):
+            saved = ISLAND_DEFAULT_W
+        self.set_island_width(saved, save=False)
 
     # ------------------------------------------------------------------ API
     def set_listening(self, listening: bool) -> None:
@@ -263,24 +289,27 @@ class FocusPill(QWidget):
         rect = self.panel.glass_rect().adjusted(6, 6, -6, -6)
         self.toast_view.popup(msg, level, ms, rect)
 
-    def set_island(self, position: str, size: str) -> None:
-        """Apply (and persist) the island position and size; unknown values are ignored."""
-        if position in ISLAND_POSITIONS:
-            self.position = position
-            self._settings.setValue("island/position", position)
-        if size in ISLAND_SIZES:
-            self.size_name = size
-            self._settings.setValue("island/size", size)
-        self.state_label.setVisible(self.size_name == "normal")   # small: the dot tells the state
-        self.setFixedWidth(ISLAND_SIZES[self.size_name] + 2 * SHADOW)
+    def set_island_width(self, width: int, save: bool = True) -> None:
+        """Set the glass width (clamped to the min/max), stay centred at the top; optionally persist."""
+        self.glass_width = clamp_island_width(width)
+        if save:
+            self._settings.setValue("island/width", self.glass_width)
+        self.state_label.setVisible(self.glass_width >= ISLAND_FULL_W)
+        self.setFixedWidth(self.glass_width + 2 * SHADOW)
+        for grip, x in zip(self._grips, (SHADOW, self.width() - SHADOW - ISLAND_GRIP_W)):
+            grip.setGeometry(x, self.PEEK + SHADOW, ISLAND_GRIP_W, self.HEIGHT)
+            grip.raise_()
         self.place()
 
+    def reset_island_width(self) -> None:
+        self._settings.remove("island/width")
+        self.set_island_width(ISLAND_DEFAULT_W, save=False)
+
     def place(self) -> None:
-        """Move to the chosen position on the screen under the mouse pointer."""
+        """Move to the top centre of the screen under the mouse pointer."""
         screen = screen_for(QCursor.pos())
         if screen is not None:
-            self.move(island_origin(screen.availableGeometry(), self.width(), self.height(),
-                                    self.position))
+            self.move(island_origin(screen.availableGeometry(), self.width()))
 
     @guarded
     def mouseDoubleClickEvent(self, event: Any) -> None:  # noqa: N802

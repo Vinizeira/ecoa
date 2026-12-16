@@ -21,7 +21,7 @@ show / hide / isVisible / setVisible
 Tray-first: the tray icon is always there; clicking it toggles the window, double-click opens
 the Full (docked) view. The Focus view is an "island": the pill only shows while loading,
 listening, transcribing or on error, then lingers ~2 s with the result (or a toast) and hides.
-Its position and size come from the "Posição e tamanho da pílula" menu (QSettings).
+It sits top-centre; drag its side edges to resize (QSettings); the tray menu restores the default.
 Closing/hiding the window never quits Ecoa; "Sair do Ecoa" in the tray menu does. The first
 time the window is hidden a balloon explains where Ecoa went and how to reopen it.
 
@@ -67,10 +67,6 @@ from .windows import (
     ANCHORS,
     SETTINGS_APP,
     SETTINGS_ORG,
-    ISLAND_POSITION_LABELS,
-    ISLAND_POSITIONS,
-    ISLAND_SIZE_LABELS,
-    ISLAND_SIZES,
     DockedWindow,
     FocusPill,
     SettingsDialog,
@@ -332,20 +328,7 @@ class PremiumUI(QObject):
             group.addAction(act)
             self.menu.addAction(act)
             act.triggered.connect(lambda _c=False, v=view: self.set_view(v))
-        self.island_menu = self.menu.addMenu("Posição e tamanho da pílula")
-        self._island_actions: dict[str, QAction] = {}
-        for keys, labels, field in ((ISLAND_POSITIONS, ISLAND_POSITION_LABELS, "position"),
-                                    (tuple(ISLAND_SIZES), ISLAND_SIZE_LABELS, "size")):
-            if field == "size":
-                self.island_menu.addSeparator()
-            group = QActionGroup(self.island_menu)
-            group.setExclusive(True)
-            for key in keys:
-                act = QAction(labels[key], self.island_menu, checkable=True)
-                group.addAction(act)
-                self.island_menu.addAction(act)
-                act.triggered.connect(lambda _c=False, f=field, k=key: self.set_island(**{f: k}))
-                self._island_actions[key] = act
+        self.menu.addAction("Restaurar tamanho padrão da pílula").triggered.connect(self.reset_island)
         self.position_menu = self.menu.addMenu("Posição da visão completa")
         pos_group = QActionGroup(self.position_menu)
         pos_group.setExclusive(True)
@@ -599,9 +582,9 @@ class PremiumUI(QObject):
         dlg.open()                 # modal, but does not spin a nested event loop
 
     @guarded
-    def set_island(self, position: str = "", size: str = "") -> None:
-        """Change (and persist) where the island appears and its size; peek so the user sees it."""
-        self.pill.set_island(position, size)
+    def reset_island(self) -> None:
+        """Back to the default island width; peek so the user sees it."""
+        self.pill.reset_island_width()
         self._peek_island()
 
     # ================================================================== internals
@@ -739,8 +722,6 @@ class PremiumUI(QObject):
         self._act_mode.setText("Alternar para overlay" if self._mode == "typing" else "Alternar para digitação")
         self._act_focus.setChecked(self._view == "focus")
         self._act_docked.setChecked(self._view == "docked")
-        for key, act in self._island_actions.items():
-            act.setChecked(key in (self.pill.position, self.pill.size_name))
         for anchor, act in self._anchor_actions.items():
             act.setChecked(anchor == self.dock.anchor)
         self._act_copy.setEnabled(bool(self.last_text))

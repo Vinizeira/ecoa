@@ -17,10 +17,17 @@ import pytest
 
 QtCore = pytest.importorskip("PyQt6.QtCore")
 QtWidgets = pytest.importorskip("PyQt6.QtWidgets")
+QtGui = pytest.importorskip("PyQt6.QtGui")
 QtTest = pytest.importorskip("PyQt6.QtTest")
 
 from ecoa.ui import app_window  # noqa: E402
-from ecoa.ui.windows import FocusPill, island_origin  # noqa: E402
+from ecoa.ui.windows import (  # noqa: E402
+    ISLAND_DEFAULT_W,
+    ISLAND_MAX_W,
+    ISLAND_MIN_W,
+    FocusPill,
+    island_origin,
+)
 
 
 @pytest.fixture
@@ -81,19 +88,51 @@ def test_island_shows_while_dictating_then_hides(app, ini, monkeypatch):
         app.processEvents()
 
 
-def test_island_position_and_size_persist(app, ini):
+def test_island_width_persists_clamped_and_stays_top_centre(app, ini):
+    ini().setValue("island/position", "bottom-right")       # old saved preset: ignored
     pill = FocusPill(ini())
-    assert (pill.position, pill.size_name) == ("top-center", "normal")
-    pill.set_island("bottom-right", "small")
+    assert pill.glass_width == ISLAND_DEFAULT_W
+    pill.set_island_width(10_000)
+    assert pill.glass_width == ISLAND_MAX_W
+    pill.set_island_width(10)
+    assert pill.glass_width == ISLAND_MIN_W
+    assert not pill.state_label.isVisibleTo(pill)           # narrow: the dot tells the state
+    pill.set_island_width(600)
     pill.deleteLater()
     again = FocusPill(ini())
     try:
-        assert (again.position, again.size_name) == ("bottom-right", "small")
-        assert not again.state_label.isVisibleTo(again)
+        assert again.glass_width == 600
         area = QtCore.QRect(0, 0, 1000, 800)
-        assert island_origin(area, 400, 100, "bottom-right") == QtCore.QPoint(592, 692)
-        assert island_origin(area, 400, 100, "top-center") == QtCore.QPoint(300, 8)
-        assert island_origin(area, 400, 100, "top-left") == QtCore.QPoint(8, 8)
+        assert island_origin(area, 400) == QtCore.QPoint(300, 8)
+        centre = again.geometry().center().x()
+        screen = QtGui.QGuiApplication.primaryScreen().availableGeometry()
+        assert abs(centre - screen.center().x()) <= 1 and again.y() == screen.top() + 8
+        again.reset_island_width()
+        assert again.glass_width == ISLAND_DEFAULT_W
+        assert ini().value("island/width") is None
     finally:
         again.deleteLater()
+        app.processEvents()
+
+
+def test_island_edge_drag_resizes_symmetrically(app, ini):
+    pill = FocusPill(ini())
+    try:
+        right = pill._grips[1]
+        press = QtGui.QMouseEvent(QtCore.QEvent.Type.MouseButtonPress, QtCore.QPointF(2, 2),
+                                  QtCore.QPointF(500, 100), QtCore.Qt.MouseButton.LeftButton,
+                                  QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier)
+        move = QtGui.QMouseEvent(QtCore.QEvent.Type.MouseMove, QtCore.QPointF(2, 2),
+                                 QtCore.QPointF(540, 100), QtCore.Qt.MouseButton.NoButton,
+                                 QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier)
+        release = QtGui.QMouseEvent(QtCore.QEvent.Type.MouseButtonRelease, QtCore.QPointF(2, 2),
+                                    QtCore.QPointF(540, 100), QtCore.Qt.MouseButton.LeftButton,
+                                    QtCore.Qt.MouseButton.NoButton, QtCore.Qt.KeyboardModifier.NoModifier)
+        right.mousePressEvent(press)
+        right.mouseMoveEvent(move)
+        assert pill.glass_width == ISLAND_DEFAULT_W + 80    # edge moved 40 px: width grows by 2x
+        right.mouseReleaseEvent(release)
+        assert int(ini().value("island/width")) == ISLAND_DEFAULT_W + 80
+    finally:
+        pill.deleteLater()
         app.processEvents()
