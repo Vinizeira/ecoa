@@ -459,15 +459,18 @@ class DockedWindow(QWidget):
         self.btn_listen = IconButton("play", "Começar a ouvir", self.header, size=36, icon_size=16,
                                      variant="primary")
         self.btn_copy = IconButton("copy", "Copiar o último trecho", self.header)
+        self.btn_focus = IconButton("focus", "Voltar para a pílula (compacta)", self.header)
         self.btn_settings = IconButton("settings", "Configurações (Ctrl+,)", self.header)
         self.btn_more = IconButton("more", "Mais opções (posição, pílula, limpar…)", self.header)
         self.btn_close = IconButton("close", "Ocultar (reabra pela bandeja)", self.header)
-        for b in (self.btn_listen, self.btn_copy, self.btn_settings, self.btn_more, self.btn_close):
+        for b in (self.btn_listen, self.btn_copy, self.btn_focus, self.btn_settings, self.btn_more,
+                  self.btn_close):
             header.addWidget(b)
         self._root.addWidget(self.header)
 
         self.btn_listen.clicked.connect(lambda *_: self.requestToggleListen.emit())
         self.btn_copy.clicked.connect(lambda *_: self.requestCopy.emit())
+        self.btn_focus.clicked.connect(lambda *_: self.requestFocusView.emit())
         self.btn_more.clicked.connect(lambda *_: self.requestContextMenu.emit(
             self.btn_more.mapToGlobal(QPoint(0, self.btn_more.height() + 4))))
         self.btn_settings.clicked.connect(lambda *_: self.requestSettings.emit())
