@@ -172,7 +172,9 @@ Exemplo: `python run.py --model small --language pt --mode typing`.
 | Push-to-talk (segurar para falar) | `Ctrl+Alt+Espaço` (`<ctrl>+<alt>+<space>`) | `push_to_talk` |
 | Ligar/desligar escuta contínua | `Ctrl+Alt+L` (`<ctrl>+<alt>+l`) | `toggle_listen` |
 | Alternar modo overlay ⇄ typing | `Ctrl+Alt+M` (`<ctrl>+<alt>+m`) | `toggle_mode` |
-| Mostrar/ocultar overlay | `Ctrl+Alt+H` (`<ctrl>+<alt>+h`) | `toggle_visibility` |
+| Mostrar/ocultar a janela (o app vive na bandeja) | `Ctrl+Alt+E` (`<ctrl>+<alt>+e`) | `toggle_visibility` |
+
+Todos os atalhos são editáveis em **Configurações → Atalhos** (clique no campo e pressione a combinação; o `config.json` é a fonte única) e são re-registrados na hora, sem reiniciar. A validação rejeita teclas sozinhas, combinações já usadas e combinações reservadas do Windows, e avisa quando falta Alt/Win (ex.: `Ctrl+E` conflita com apps).
 
 O método de injeção é `typing_method` (`"paste"` por padrão, rápido via clipboard; ou `"type"`, tecla a tecla).
 
@@ -184,6 +186,17 @@ O método de injeção é `typing_method` (`"paste"` por padrão, rápido via cl
 | **Typing** | Cada final também é injetado no app em foco (colar ou digitar). |
 
 O **push-to-talk sempre digita** no app em foco: ao apertar, o modo vira `typing` temporariamente; ao soltar, o segmento é fechado (`flush`) e o modo anterior é restaurado depois que o final foi digitado.
+
+### Bandeja primeiro e `--background`
+
+`Ecoa.exe --background` (alias `--minimized`) inicia só com o ícone da bandeja: sem janela e **sem modelo na memória**. O modelo carrega ao mostrar a janela (clique no ícone ou `Ctrl+Alt+E`) ou ao começar a ouvir, e é liberado após 5/10/30 min de inatividade (Configurações → Avançado). Trocar de modelo carrega o novo em segundo plano e mantém o atual ativo até o novo ficar pronto. Mudar só o idioma não recarrega nada.
+
+### Catálogo de modelos, microfone, palavras e limpeza
+
+- **Modelos de voz:** catálogo (Whisper, Parakeet, Nemotron, SenseVoice) com download verificado; os modelos não-Whisper usam sherpa-onnx na CPU.
+- **Microfone:** escolha do dispositivo, teste de nível e parada automática após silêncio.
+- **Palavras:** remoção de palavras de preenchimento e vocabulário próprio.
+- **Limpeza com IA (opt-in):** envia **somente o texto** final à API do Claude com a sua chave (guardada no Gerenciador de Credenciais do Windows); se falhar, insere o texto original. O áudio nunca sai do computador.
 
 ### Bandeja e menu de contexto
 

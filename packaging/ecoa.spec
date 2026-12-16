@@ -9,14 +9,14 @@ downloads them on demand (ecoa/gpu_setup.py -> %LOCALAPPDATA%\\Ecoa\\cuda).
 """
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 from PyInstaller.utils.win32.versioninfo import (
     FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
 )
 
 ROOT = Path(SPECPATH).resolve().parent                    # repo root (SPECPATH = this folder)
-VERSION = (0, 1, 0, 0)
-VERSION_STR = "0.1.0"
+VERSION = (0, 1, 1, 0)
+VERSION_STR = "0.1.1"
 
 # ---------------------------------------------------------------- version resource
 version_info = VSVersionInfo(
@@ -40,8 +40,10 @@ version_info = VSVersionInfo(
 # ---------------------------------------------------------------- data & binaries
 datas = [
     (str(ROOT / "ecoa" / "ui" / "styles.qss"), "ecoa/ui"),
-    (str(ROOT / "ecoa" / "ui" / "assets"), "ecoa/ui/assets"),          # icons/*.svg, README
+    (str(ROOT / "ecoa" / "ui" / "assets"), "ecoa/ui/assets"),          # icons/*.svg, ecoa-icon.png, README
+    (str(ROOT / "ecoa" / "ui" / "assets" / "mascot"), "ecoa/ui/assets/mascot"),   # ecoa-bat-<state>.svg
 ]
+datas += copy_metadata("keyring")                          # keyring discovers its backends through entry points
 datas += collect_data_files("faster_whisper")            # assets/silero_vad_v6.onnx
 datas += collect_data_files("onnxruntime")
 datas += collect_data_files("_sounddevice_data")         # PortAudio DLLs
@@ -50,6 +52,7 @@ binaries = []
 binaries += collect_dynamic_libs("ctranslate2")          # ctranslate2.dll, libiomp5md.dll, ...
 binaries += collect_dynamic_libs("onnxruntime")
 binaries += collect_dynamic_libs("_sounddevice_data")
+binaries += collect_dynamic_libs("sherpa_onnx")          # sherpa_onnx/lib: _sherpa_onnx.pyd + DLLs
 
 hiddenimports = [
     "PyQt6.QtSvg",
@@ -59,6 +62,10 @@ hiddenimports = [
     "pyperclip",
 ]
 hiddenimports += collect_submodules("ecoa")              # lazily imported (ecoa.ui, ...)
+hiddenimports += collect_submodules("sherpa_onnx")       # Parakeet / Nemotron / SenseVoice backend
+hiddenimports += ["anthropic"]                           # "Limpeza com IA" (imported lazily)
+hiddenimports += collect_submodules("anthropic")         # the SDK loads resource modules lazily
+hiddenimports += collect_submodules("keyring.backends")  # API key in Windows Credential Manager
 
 # Qt plugins (platforms/windows, styles, imageformats, iconengines for SVG) are collected by
 # PyInstaller's PyQt6 hook once QtSvg/QtNetwork are imported.

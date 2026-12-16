@@ -1,6 +1,6 @@
 # Instalação do Ecoa (Windows)
 
-O Ecoa é distribuído como um instalador comum do Windows: **`Ecoa-Setup-0.1.0.exe`**.
+O Ecoa é distribuído como um instalador comum do Windows: **`Ecoa-Setup-0.1.1.exe`**.
 Baixe-o na página de [Releases](https://github.com/Vinizeira/ecoa/releases) e dê dois cliques.
 Não precisa de Python, de conta de administrador nem de internet para instalar (a internet só é usada
 para baixar o modelo de voz no primeiro uso e, se você quiser, a aceleração NVIDIA).
@@ -29,7 +29,7 @@ O assistente abre em português se o Windows estiver em português; caso contrá
 4. **Pasta do Menu Iniciar** – nome da pasta dos atalhos (padrão: *Ecoa*).
 5. **Tarefas adicionais**
    - *Criar um ícone na área de trabalho* — desmarcado.
-   - *Iniciar o Ecoa com o Windows* — desmarcado.
+   - *Iniciar o Ecoa com o Windows* — desmarcado. Quando marcado, o Ecoa inicia na bandeja (`--background`), sem janela e sem carregar o modelo.
    - *Baixar aceleração para placas NVIDIA (opcional, ~1,2 GB)* — aparece **somente** se o instalador
      detectar uma placa NVIDIA; desmarcado. Veja a seção abaixo.
 6. **Pronto para instalar** – resumo das escolhas. Clique em **Instalar**.
@@ -72,7 +72,7 @@ reinstalação encontre tudo como estava. A aceleração NVIDIA baixada é sempr
 ## Instalação silenciosa
 
 ```powershell
-.\Ecoa-Setup-0.1.0.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /DIR="C:\Apps\Ecoa" /TASKS="desktopicon,startup"
+.\Ecoa-Setup-0.1.1.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /DIR="C:\Apps\Ecoa" /TASKS="desktopicon,startup"
 & "C:\Apps\Ecoa\unins000.exe" /VERYSILENT        # desinstala (mantém os dados do usuário)
 ```
 
@@ -90,12 +90,12 @@ O `build.ps1` executa, em ordem:
 
 1. `packaging\make_icons.py` – gera `ecoa.ico` e as imagens do assistente a partir de `design\brand`;
 2. PyInstaller com `packaging\ecoa.spec` – pasta `dist\Ecoa\` (sem as bibliotecas CUDA);
-3. Inno Setup (`ISCC.exe`) com `packaging\ecoa.iss` – `dist\installer\Ecoa-Setup-0.1.0.exe`.
+3. Inno Setup (`ISCC.exe`) com `packaging\ecoa.iss` – `dist\installer\Ecoa-Setup-0.1.1.exe`.
 
 Se o Inno Setup 6 não estiver instalado, o script o instala via
 `winget install --id JRSoftware.InnoSetup`. No fim ele imprime o caminho e o tamanho do instalador
 (~85 MB).
 
 Para publicar uma versão: atualize `AppVersion` em `packaging/ecoa.iss` e `VERSION` em
-`packaging/ecoa.spec`, crie a tag (`git tag v0.1.0 && git push origin v0.1.0`) e o workflow
+`packaging/ecoa.spec`, crie a tag (`git tag v0.1.1 && git push origin v0.1.1`) e o workflow
 `.github/workflows/release.yml` anexa o instalador à Release.

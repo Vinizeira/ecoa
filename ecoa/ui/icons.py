@@ -56,6 +56,12 @@ _BODIES: dict[str, str] = {
     # Extras used by the tray icon, empty state and the "settled" confirmation tick.
     "mic": '<rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/>'
            '<path d="M12 18v3.5"/>',
+    # Push-pin: window position / anchor menu.
+    "pin": '<path d="M12 21v-6"/><path d="M8.5 4h7l-1 6 3 3.2a.8.8 0 0 1-.6 1.3H7.1a.8.8 0 0 1-.6-1.3L9.5 10z"/>',
+    "more": '<circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" '
+            'fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>',
+    "search": '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+    "chevron-down": '<path d="M6 9l6 6 6-6"/>',
     "check": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
 }
 

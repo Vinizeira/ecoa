@@ -52,3 +52,6 @@ class StatusEvent:
     message: str = ""
     detail: str = ""               # e.g. "small · int8 · cpu"
     progress: float | None = None  # 0..1 for downloads, None = indeterminate
+    model_ready: bool = True       # a model is loaded right now (False: lazy / unloaded after idle)
+    model_name: str = ""           # active model label for the footer chip, e.g. "small · cuda"
+    switching_to: str = ""         # model loading in the background while the old one keeps working

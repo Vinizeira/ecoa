@@ -251,8 +251,20 @@ def apply_drop_shadow(widget: "QWidget", blur: float = 32.0, dy: float = 8.0,
 
 
 # --------------------------------------------------------------------------- native backdrop
+def native_backdrop_wanted(preference: bool = False) -> bool:
+    """Is the native backdrop wanted? OFF by default; opt in via Settings or ``ECOA_BACKDROP=1``.
+
+    ``ECOA_BACKDROP`` (``WF_BACKDROP`` legacy) wins over the stored preference in both
+    directions (``0`` forces it off).
+    """
+    env = os.environ.get("ECOA_BACKDROP", os.environ.get("WF_BACKDROP"))
+    if env is not None and env.strip() != "":
+        return env.strip().lower() in ("1", "true", "yes", "on")
+    return bool(preference)
+
+
 def enable_native_backdrop(widget: "QWidget", dark: bool = True,
-                           tint: RGBA = (20, 24, 33, 110)) -> str:
+                           tint: RGBA = (20, 24, 33, 110), enabled: bool | None = None) -> str:
     """Try to put a real blurred backdrop behind a top-level ``widget``.
 
     Returns the backend that was accepted, or ``"none"`` (simulated glass only).
@@ -273,10 +285,12 @@ def enable_native_backdrop(widget: "QWidget", dark: bool = True,
     * **macOS / Linux** - not implemented here (would need NSVisualEffectView via
       PyObjC or compositor-specific hints such as KWin blur); simulated glass is used.
 
-    Set ``ECOA_BACKDROP=0`` to disable the attempt entirely.
+    Disabled by default (it can cause trails / flicker on some GPUs): it only runs when
+    ``enabled`` is true, or - if ``enabled`` is None - when ``ECOA_BACKDROP=1`` is set.
     """
-    backdrop = os.environ.get("ECOA_BACKDROP", os.environ.get("WF_BACKDROP", "1"))  # WF_ = legacy name
-    if sys.platform != "win32" or backdrop.strip() in ("0", "false", "no"):
+    if enabled is None:
+        enabled = native_backdrop_wanted(False)
+    if sys.platform != "win32" or not enabled:
         return "none"
     try:
         import ctypes
@@ -444,10 +458,10 @@ class WaveformVisualizer(QWidget):
       180 ms - so after speech stops bars glide to flat in ~400 ms (2.2 tau).
     * Level pushes older than 150 ms count as silence: if frames stop arriving the
       waveform still decays instead of freezing mid-air.
-    * Paused (not listening): an idle "breathing" travelling wave (2.6 s period)
-      fades in - the app looks alive but calm.
-    * The 16 ms timer runs only while visible and something moves; when listening
-      in silence and fully decayed it stops and the next level push restarts it.
+    * Paused (not listening): bars glide to a calm static low profile and the timer
+      stops - an idle app costs 0 timers (no "breathing" animation).
+    * The 16 ms timer runs only while visible and something moves (speech, or the
+      ~400 ms decay after it); once settled it stops and the next push restarts it.
     """
 
     ATTACK_S = 0.025
@@ -458,7 +472,6 @@ class WaveformVisualizer(QWidget):
         require_qt()
         super().__init__(parent)
         self._n = max(8, int(bars))
-        self._levels = [0.0] * self._n
         c = (self._n - 1) / 2.0
         # Gaussian centre weighting (sigma ~ 42 % of width) with a 30 % floor.
         self._profile = [0.30 + 0.70 * math.exp(-(((i - c) / (0.42 * self._n)) ** 2)) for i in range(self._n)]
@@ -466,8 +479,8 @@ class WaveformVisualizer(QWidget):
         self._speed = [4.2 + 2.6 * ((i * 0.618034) % 1.0) for i in range(self._n)]
         self._input = 0.0
         self._last_push = 0.0
+        self._levels = [0.06 * pr for pr in self._profile]       # starts at the resting profile
         self._mode = "paused"            # "active" | "paused" | "error"
-        self._breath = 1.0               # 0..1 blend of the idle breathing wave
         self._t0 = time.monotonic()
         self._last_tick = self._t0
         self._glow = glow
@@ -525,24 +538,21 @@ class WaveformVisualizer(QWidget):
         self._last_tick = now
         t = now - self._t0
         level = self._input if (self._mode == "active" and now - self._last_push < self.STALE_S) else 0.0
-        breath_target = 1.0 if self._mode == "paused" else 0.0
-        self._breath = smooth_step(self._breath, breath_target, dt, 0.35, 0.25)
+        resting = 0.06 if self._mode == "paused" else 0.0   # paused: a calm, *static* low profile
 
         moving = False
         for i in range(self._n):
             wobble = 0.55 + 0.45 * (0.5 + 0.5 * math.sin(t * self._speed[i] + self._phase[i]))
-            target = level * self._profile[i] * wobble
-            if self._breath > 0.001:
-                # Travelling idle wave: low amplitude, slow, centre-weighted.
-                wave = 0.5 + 0.5 * math.sin(2 * math.pi * t / (MOTION["breath"] / 1000.0) - i * 0.28)
-                target = max(target, self._breath * self._profile[i] * (0.04 + 0.10 * wave))
+            target = max(level * self._profile[i] * wobble, resting * self._profile[i])
             new = smooth_step(self._levels[i], target, dt, self.ATTACK_S, self.RELEASE_S)
-            if abs(new - self._levels[i]) > 0.0005 or new > 0.002:
+            if abs(new - target) > 0.002:
                 moving = True
             self._levels[i] = new
 
-        if not moving and self._mode != "paused" and level == 0.0:
-            self._timer.stop()          # decayed to flat: sleep until the next push
+        if not moving and level == 0.0:
+            # Settled (decayed to flat / resting): 0 timers until the next level push or mode change.
+            self._levels = [resting * self._profile[i] for i in range(self._n)]
+            self._timer.stop()
         self.update()
 
     # ------------------------------------------------------------------ Qt events
@@ -634,7 +644,7 @@ class StatusDot(QWidget):
         self._color = qcolor(current_theme().rgba(self._role))
         self._t0 = time.monotonic()
         self._timer = QTimer(self)
-        self._timer.setInterval(16)
+        self._timer.setInterval(33)          # pulses are slow (0.9-1.6 s): 30 fps is plenty
         self._timer.timeout.connect(self.update)
         self._anim = QVariantAnimation(self)
         self._anim.setDuration(MOTION["base"])
@@ -1337,9 +1347,9 @@ class TranscriptionLabel(QWidget):
             if k == "partial":
                 font, color = ui_font(self._font_px, italic=True), th.rgba("text_muted")
             else:
-                s = ease_in_out_sine(self._settle)
-                font = ui_font(self._font_px, QFont.Weight.Medium if s < 0.5 else QFont.Weight.Normal)
-                color = mix(th.rgba("accent_text"), th.rgba("text"), s)
+                # Finals are plain text colour (white on dark); only the provisional partial is grey italic.
+                font = ui_font(self._font_px, QFont.Weight.Normal)
+                color = th.rgba("text")
             fm = QFontMetricsF(font)
             elided = fm.elidedText(txt, Qt.TextElideMode.ElideLeft, rect.width())
             p.setFont(font)
@@ -1357,6 +1367,122 @@ class TranscriptionLabel(QWidget):
         if self._single:
             return QSize(240, int(QFontMetricsF(self._font).height() + 8))
         return QSize(320, max(self.minimumHeight(), 40))
+
+
+# =========================================================================== ElidedLabel
+class ElidedLabel(QWidget):
+    """One-line label that elides with "…" instead of being cut mid-glyph or forcing the window wider."""
+
+    def __init__(self, text: str = "", parent: "QWidget | None" = None, *, px: int = 12,
+                 color_role: str = "text_secondary") -> None:
+        require_qt()
+        super().__init__(parent)
+        self._text = text
+        self._px = px
+        self._role = color_role
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(int(QFontMetricsF(ui_font(px)).height()) + 2)
+        subscribe_weak(self._on_theme)
+
+    def setText(self, text: str) -> None:  # noqa: N802 - QLabel-like API
+        if text != self._text:
+            self._text = text
+            self.update()
+
+    def text(self) -> str:
+        return self._text
+
+    def minimumSizeHint(self) -> "QSize":  # noqa: N802
+        return QSize(0, self.height())
+
+    def sizeHint(self) -> "QSize":  # noqa: N802
+        return QSize(int(QFontMetricsF(ui_font(self._px)).horizontalAdvance(self._text)) + 2, self.height())
+
+    def _on_theme(self, _t: Theme) -> None:
+        self.update()
+
+    @guarded
+    def paintEvent(self, _event: Any) -> None:  # noqa: N802
+        p = QPainter(self)
+        font = ui_font(self._px)
+        p.setFont(font)
+        p.setPen(qcolor(current_theme().rgba(self._role)))
+        elided = QFontMetricsF(font).elidedText(self._text, Qt.TextElideMode.ElideRight, self.width())
+        p.drawText(QRectF(self.rect()), enum_int(Qt.AlignmentFlag.AlignVCenter, Qt.AlignmentFlag.AlignLeft), elided)
+        p.end()
+
+
+# =========================================================================== ProgressStrip
+class ProgressStrip(QWidget):
+    """4 px progress bar: determinate (``set_value(0..1)``) or indeterminate (``set_value(None)``).
+
+    The indeterminate sweep runs a 33 ms timer only while visible *and* indeterminate.
+    """
+
+    def __init__(self, parent: "QWidget | None" = None) -> None:
+        require_qt()
+        super().__init__(parent)
+        self._value: float | None = None
+        self._t0 = time.monotonic()
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self.update)
+        self.setFixedHeight(4)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        subscribe_weak(self._on_theme)
+
+    def set_value(self, value: float | None) -> None:
+        self._value = None if value is None else max(0.0, min(1.0, float(value)))
+        self._sync()
+        self.update()
+
+    @property
+    def indeterminate(self) -> bool:
+        return self._value is None
+
+    def _sync(self) -> None:
+        if self._value is None and self.isVisible():
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
+
+    def _on_theme(self, _t: Theme) -> None:
+        self.update()
+
+    @guarded
+    def showEvent(self, event: Any) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._sync()
+
+    @guarded
+    def hideEvent(self, event: Any) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
+
+    @guarded
+    def paintEvent(self, _event: Any) -> None:  # noqa: N802
+        th = current_theme()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect())
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor(th.rgba("input_border")))
+        p.drawRoundedRect(r, 2, 2)
+        if self._value is None:
+            w = r.width() * 0.3
+            x = ((time.monotonic() - self._t0) % 1.4) / 1.4 * (r.width() + w) - w
+            bar = QRectF(max(0.0, x), 0, min(w, x + w, r.width() - x) if x < 0 else min(w, r.width() - x), r.height())
+        else:
+            bar = QRectF(0, 0, r.width() * self._value, r.height())
+        if bar.width() > 0:
+            g = QLinearGradient(bar.topLeft(), bar.topRight())
+            g.setColorAt(0.0, qcolor(th.rgba("accent")))
+            g.setColorAt(1.0, qcolor(th.rgba("accent_2")))
+            p.setBrush(QBrush(g))
+            p.drawRoundedRect(bar, 2, 2)
+        p.end()
 
 
 # =========================================================================== Toast
