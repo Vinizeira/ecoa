@@ -1,7 +1,7 @@
 # Instalação do Ecoa (Windows)
 
 O Ecoa é distribuído como um instalador comum do Windows: **`Ecoa-Setup-x.y.z.exe`**.
-Baixe-o na página de [Releases](https://github.com/Vinizeira/ecoa-releases/releases/latest) e dê dois cliques.
+Baixe-o na página de [Releases](https://github.com/Vinizeira/ecoa/releases/latest) e dê dois cliques.
 Não precisa de Python, de conta de administrador nem de internet para instalar (a internet só é usada
 para baixar o modelo de voz no primeiro uso e, se você quiser, a aceleração NVIDIA).
 

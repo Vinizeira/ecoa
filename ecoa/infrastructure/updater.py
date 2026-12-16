@@ -1,7 +1,7 @@
 """
 Update check for the installed (frozen) Ecoa build.
 
-Privacy: the only request is ``GET https://api.github.com/repos/Vinizeira/ecoa-releases/releases/latest``
+Privacy: the only request is ``GET https://api.github.com/repos/Vinizeira/ecoa/releases/latest``
 (no auth, no identifiers beyond the HTTP User-Agent ``Ecoa-updater``). Nothing about the user,
 their audio or their text is sent. The installer is downloaded only when the user clicks
 "Baixar e instalar".
@@ -36,7 +36,7 @@ from ecoa import __version__
 
 log = logging.getLogger(__name__)
 
-REPO = "Vinizeira/ecoa-releases"   # public, releases-only mirror; the source repo is private
+REPO = "Vinizeira/ecoa"   # public source repo; installers are attached to its releases
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases"
 USER_AGENT = "Ecoa-updater"

@@ -31,10 +31,7 @@ Merge with **squash**. The branch is deleted automatically after the merge (repo
    `packaging/ecoa.iss`) and turn `Unreleased` in `CHANGELOG.md` into `X.Y.Z - <date>`.
 2. PR `release/X.Y.Z` → `main`, run the tests, merge.
 3. Tag `main`: `git tag vX.Y.Z origin/main; git push origin vX.Y.Z`. The Release workflow builds the
-   installer and publishes the private release.
-4. Publish the installer to the public `Vinizeira/ecoa-releases` repository (the in-app updater reads it):
-   automatically when the `ECOA_RELEASES_TOKEN` secret exists, otherwise with
-   `packaging/publish_public_release.ps1`.
-5. Merge `main` back into `develop` (PR `main` → `develop`) so both carry the version bump.
+   installer and publishes the release (the in-app updater reads `releases/latest` of this repo).
+4. Merge `main` back into `develop` (PR `main` → `develop`) so both carry the version bump.
 
 Hotfixes follow the same steps, starting from `main` as `hotfix/X.Y.Z`.

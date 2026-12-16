@@ -19,7 +19,7 @@ from ecoa.infrastructure import updater
 
 PAYLOAD = b"MZ fake installer " * 1000
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
-ASSET_URL = "https://github.com/Vinizeira/ecoa-releases/releases/download/v0.9.0/Ecoa-Setup-0.9.0.exe"
+ASSET_URL = "https://github.com/Vinizeira/ecoa/releases/download/v0.9.0/Ecoa-Setup-0.9.0.exe"
 
 
 def release(tag="v0.9.0", *, prerelease=False, draft=False, digest=f"sha256:{DIGEST}",
@@ -30,7 +30,7 @@ def release(tag="v0.9.0", *, prerelease=False, draft=False, digest=f"sha256:{DIG
     if digest is not None:
         asset["digest"] = digest
     return {"tag_name": tag, "draft": draft, "prerelease": prerelease, "body": "notas",
-            "html_url": f"https://github.com/Vinizeira/ecoa-releases/releases/tag/{tag}",
+            "html_url": f"https://github.com/Vinizeira/ecoa/releases/tag/{tag}",
             "assets": [*extra_assets, asset]}
 
 
@@ -104,11 +104,11 @@ def test_missing_digest_falls_back_to_size():
 
 
 @pytest.mark.parametrize("url,ok", [
-    ("https://github.com/Vinizeira/ecoa-releases/releases/download/v1/x.exe", True),
+    ("https://github.com/Vinizeira/ecoa/releases/download/v1/x.exe", True),
     ("https://objects.githubusercontent.com/github-production-release-asset/x", True),
     ("https://release-assets.githubusercontent.com/github-production-release-asset/x", True),
-    ("https://api.github.com/repos/Vinizeira/ecoa-releases/releases/latest", True),
-    ("http://github.com/Vinizeira/ecoa-releases/releases/download/v1/x.exe", False),
+    ("https://api.github.com/repos/Vinizeira/ecoa/releases/latest", True),
+    ("http://github.com/Vinizeira/ecoa/releases/download/v1/x.exe", False),
     ("https://github.com.evil.example/x.exe", False),
     ("https://evil.example/github.com/x.exe", False),
     ("https://github.com:8443/x.exe", False),

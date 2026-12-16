@@ -163,7 +163,7 @@ ecoa/
 
 ### Windows installer
 
-Download the latest `Ecoa-Setup-x.y.z.exe` from the [Releases](https://github.com/Vinizeira/ecoa-releases/releases/latest) page and run it. Installers are published to the [`ecoa-releases`](https://github.com/Vinizeira/ecoa-releases) repository, which the in-app updater also reads.
+Download the latest `Ecoa-Setup-x.y.z.exe` from the [Releases](https://github.com/Vinizeira/ecoa/releases/latest) page and run it. Installed copies check the same page for updates.
 
 The current installer is unsigned, so Windows SmartScreen may display a warning. The app is installed per user and does not require administrator privileges.
 
