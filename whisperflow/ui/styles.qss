@@ -1,0 +1,489 @@
+/*
+ * Ecoa Premium UI - visual identity (Qt Style Sheet TEMPLATE)
+ * ===================================================================
+ * QSS has no variables, so every colour / size is a double-brace token placeholder that
+ * whisperflow/ui/theme.py substitutes from the active Theme (dark, light or
+ * custom accent) before calling QApplication.setStyleSheet().
+ *   - Colours: opaque -> #RRGGBB, translucent -> rgba(r, g, b, a) with a in 0..255.
+ *   - Sizes follow an 8 pt grid (sp_* = 4/8/12/16/24/32 px), radii r_* = 6..24 px.
+ *
+ * What QSS cannot do, and where it lives instead:
+ *   - box-shadow does not exist in QSS. Elevation is produced either by
+ *     QGraphicsDropShadowEffect (static surfaces: SettingsDialog, IconButton hover
+ *     glow) or by GlassPanel painting soft shadow rings itself (animated windows:
+ *     a drop-shadow effect would re-blur the whole window on every 60 fps frame).
+ *   - backdrop-filter / blur does not exist either. GlassPanel paints simulated
+ *     frosted glass (gradient + hairline highlight) and, on Windows, may enable a
+ *     real DWM acrylic backdrop underneath (see ui_components.enable_native_backdrop).
+ *   - The waveform, status dot, icon buttons, toasts and transcript are painted
+ *     with QPainter and read the same palette from theme.current_theme().
+ *
+ * Selectors use objectName (#Name) and dynamic properties ([role="..."],
+ * [variant="..."]) set from Python; avoid inline setStyleSheet in code.
+ */
+
+/* ------------------------------------------------------------------ base */
+* {
+    font-family: {{font_family}};
+    font-size: {{fs_body}};
+    color: {{text}};
+    outline: 0;
+}
+
+QWidget#FocusPill,
+QWidget#DockedWindow,
+QDialog#SettingsDialog,
+QWidget#HistoryContent,
+GlassPanel {
+    background: transparent;
+    border: none;
+}
+
+QLabel {
+    background: transparent;
+    border: none;
+    color: {{text}};
+}
+
+/* ------------------------------------------------------------------ typography */
+QLabel[role="display"] {
+    font-size: {{fs_display}};
+    font-weight: 600;
+    color: {{text}};
+}
+
+QLabel[role="title"] {
+    font-size: {{fs_title}};
+    font-weight: 600;
+    color: {{text}};
+}
+
+QLabel[role="heading"] {
+    font-size: {{fs_caption}};
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: {{text_secondary}};
+}
+
+QLabel[role="caption"] {
+    font-size: {{fs_small}};
+    color: {{text_secondary}};
+}
+
+QLabel[role="muted"] {
+    font-size: {{fs_small}};
+    color: {{text_muted}};
+}
+
+QLabel[role="description"] {
+    font-size: {{fs_small}};
+    color: {{text_secondary}};
+}
+
+QLabel[role="value"] {
+    font-size: {{fs_body_lg}};
+    font-weight: 600;
+    color: {{accent_text}};
+}
+
+/* Chips: mode badge, latency, language. tone="neutral" for non-accent chips. */
+QLabel[role="chip"],
+QPushButton[role="chip"] {
+    background: {{accent_soft}};
+    color: {{accent_text}};
+    border: 1px solid {{accent_border}};
+    border-radius: 11px;
+    padding: 2px 10px;
+    min-height: 16px;
+    font-size: {{fs_caption}};
+    font-weight: 700;
+}
+
+QPushButton[role="chip"]:hover {
+    background: {{accent_soft_strong}};
+}
+
+QPushButton[role="chip"]:pressed {
+    background: {{accent_soft}};
+}
+
+QLabel[role="chip"][tone="neutral"],
+QPushButton[role="chip"][tone="neutral"] {
+    background: {{input_bg}};
+    color: {{text_secondary}};
+    border: 1px solid {{input_border}};
+}
+
+QLabel[role="chip"][tone="success"] {
+    color: {{success}};
+    border: 1px solid {{success}};
+    background: {{input_bg}};
+}
+
+QLabel[role="chip"][tone="warning"] {
+    color: {{warning}};
+    border: 1px solid {{warning}};
+    background: {{input_bg}};
+}
+
+QLabel[role="chip"][tone="danger"] {
+    color: {{danger}};
+    border: 1px solid {{danger}};
+    background: {{input_bg}};
+}
+
+/* ------------------------------------------------------------------ buttons */
+QPushButton {
+    background: {{input_bg}};
+    color: {{text}};
+    border: 1px solid {{input_border}};
+    border-radius: {{r_md}};
+    padding: {{sp_xs}} {{sp_md}};
+    min-height: 20px;
+    font-weight: 600;
+}
+
+QPushButton:hover {
+    background: {{hover_bg}};
+    border: 1px solid {{accent_border}};
+}
+
+QPushButton:pressed {
+    background: {{pressed_bg}};
+}
+
+QPushButton:focus {
+    border: 1px solid {{accent}};
+}
+
+QPushButton:disabled {
+    color: {{text_disabled}};
+    border: 1px solid {{input_border}};
+    background: transparent;
+}
+
+QPushButton[variant="primary"] {
+    background: qlineargradient(x1: 0, y1: 0, x2: 1, y2: 1,
+                                stop: 0 {{accent}}, stop: 1 {{accent_2}});
+    color: {{on_accent}};
+    border: 1px solid {{accent_border}};
+}
+
+QPushButton[variant="primary"]:hover {
+    background: {{accent_hover}};
+}
+
+QPushButton[variant="primary"]:pressed {
+    background: {{accent_pressed}};
+}
+
+QPushButton[variant="primary"]:disabled {
+    background: {{input_bg}};
+    color: {{text_disabled}};
+}
+
+QPushButton[variant="ghost"] {
+    background: transparent;
+    color: {{text_secondary}};
+    border: 1px solid transparent;
+}
+
+QPushButton[variant="ghost"]:hover {
+    background: {{hover_bg}};
+    color: {{text}};
+}
+
+QPushButton[variant="ghost"]:pressed {
+    background: {{pressed_bg}};
+}
+
+/* Segmented control (theme selector): a QFrame[role="segmented"] holding checkable buttons. */
+QFrame[role="segmented"] {
+    background: {{input_bg}};
+    border: 1px solid {{input_border}};
+    border-radius: {{r_md}};
+}
+
+QPushButton[role="segment"] {
+    background: transparent;
+    color: {{text_secondary}};
+    border: 1px solid transparent;
+    border-radius: {{r_sm}};
+    padding: 6px {{sp_sm}};
+    font-weight: 600;
+}
+
+QPushButton[role="segment"]:hover {
+    color: {{text}};
+    background: {{hover_bg}};
+}
+
+QPushButton[role="segment"]:checked {
+    color: {{text}};
+    background: {{accent_soft_strong}};
+    border: 1px solid {{accent_border}};
+}
+
+/* Accent swatches: the fill colour is data (each swatch's own colour), so it is the
+   one place Python sets a tiny dynamic stylesheet; the frame/radius live here. */
+QPushButton[role="swatch"] {
+    min-width: 24px;
+    max-width: 24px;
+    min-height: 24px;
+    max-height: 24px;
+    padding: 0px;
+    border-radius: 12px;
+    border: 2px solid {{glass_border}};
+}
+
+QPushButton[role="swatch"]:hover {
+    border: 2px solid {{text_secondary}};
+}
+
+QPushButton[role="swatch"]:checked {
+    border: 2px solid {{text}};
+}
+
+/* ------------------------------------------------------------------ sliders */
+QSlider {
+    background: transparent;
+    min-height: 24px;
+}
+
+QSlider::groove:horizontal {
+    height: 4px;
+    background: {{input_border}};
+    border-radius: 2px;
+}
+
+QSlider::sub-page:horizontal {
+    background: qlineargradient(x1: 0, y1: 0, x2: 1, y2: 0,
+                                stop: 0 {{accent}}, stop: 1 {{accent_2}});
+    border-radius: 2px;
+}
+
+QSlider::add-page:horizontal {
+    background: {{input_border}};
+    border-radius: 2px;
+}
+
+QSlider::handle:horizontal {
+    width: 12px;
+    height: 12px;
+    margin: -6px 0px;
+    border-radius: 8px;
+    background: {{text}};
+    border: 2px solid {{accent}};
+}
+
+QSlider::handle:horizontal:hover {
+    background: {{accent_hover}};
+    border: 2px solid {{accent_hover}};
+}
+
+QSlider::handle:horizontal:pressed {
+    background: {{accent_pressed}};
+}
+
+QSlider::sub-page:horizontal:disabled,
+QSlider::handle:horizontal:disabled {
+    background: {{text_disabled}};
+    border: 2px solid {{text_disabled}};
+}
+
+/* ------------------------------------------------------------------ combo box */
+QComboBox {
+    background: {{input_bg}};
+    color: {{text}};
+    border: 1px solid {{input_border}};
+    border-radius: {{r_md}};
+    padding: 6px {{sp_sm}};
+    min-height: 22px;
+}
+
+QComboBox:hover {
+    border: 1px solid {{accent_border}};
+}
+
+QComboBox:focus,
+QComboBox:on {
+    border: 1px solid {{accent}};
+}
+
+QComboBox:disabled {
+    color: {{text_disabled}};
+}
+
+QComboBox::drop-down {
+    border: none;
+    width: 24px;
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+}
+
+/* CSS triangle: zero-size arrow drawn by its borders (no image asset needed). */
+QComboBox::down-arrow {
+    image: none;
+    width: 0px;
+    height: 0px;
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-top: 6px solid {{text_secondary}};
+    margin-right: {{sp_xs}};
+}
+
+QComboBox QAbstractItemView {
+    background: {{menu_bg}};
+    color: {{text}};
+    border: 1px solid {{glass_border}};
+    border-radius: {{r_sm}};
+    padding: {{sp_xxs}};
+    selection-background-color: {{selection_bg}};
+    selection-color: {{text}};
+    outline: 0;
+}
+
+QComboBox QAbstractItemView::item {
+    min-height: 28px;
+    padding: 0px {{sp_xs}};
+    border-radius: {{r_xs}};
+}
+
+/* ------------------------------------------------------------------ scrolling */
+QScrollArea,
+QScrollArea > QWidget#qt_scrollarea_viewport {
+    background: transparent;
+    border: none;
+}
+
+QScrollBar:vertical {
+    background: transparent;
+    width: 8px;
+    margin: {{sp_xxs}} 2px {{sp_xxs}} 0px;
+}
+
+QScrollBar::handle:vertical {
+    background: {{scrollbar}};
+    min-height: 32px;
+    border-radius: 3px;
+}
+
+QScrollBar::handle:vertical:hover,
+QScrollBar::handle:vertical:pressed {
+    background: {{scrollbar_hover}};
+}
+
+QScrollBar:horizontal {
+    background: transparent;
+    height: 8px;
+    margin: 0px {{sp_xxs}} 2px {{sp_xxs}};
+}
+
+QScrollBar::handle:horizontal {
+    background: {{scrollbar}};
+    min-width: 32px;
+    border-radius: 3px;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background: {{scrollbar_hover}};
+}
+
+QScrollBar::add-line,
+QScrollBar::sub-line {
+    width: 0px;
+    height: 0px;
+    border: none;
+    background: transparent;
+}
+
+QScrollBar::add-page,
+QScrollBar::sub-page {
+    background: transparent;
+}
+
+/* ------------------------------------------------------------------ separators */
+QFrame[role="separator"] {
+    background: {{glass_border}};
+    border: none;
+    min-height: 1px;
+    max-height: 1px;
+}
+
+/* ------------------------------------------------------------------ tooltips */
+/* Rounded corners need a translucent tooltip window, which not every platform
+   style provides; on those the radius is ignored but colours still apply. */
+QToolTip {
+    background-color: {{tooltip_bg}};
+    color: {{tooltip_text}};
+    border: 1px solid {{glass_border}};
+    border-radius: {{r_sm}};
+    padding: 6px {{sp_xs}};
+    font-size: {{fs_small}};
+}
+
+/* ------------------------------------------------------------------ menus (tray + context) */
+QMenu {
+    background: {{menu_bg}};
+    color: {{text}};
+    border: 1px solid {{glass_border}};
+    border-radius: {{r_md}};
+    padding: 6px;
+}
+
+QMenu::item {
+    background: transparent;
+    color: {{text}};
+    padding: {{sp_xs}} {{sp_md}};
+    border-radius: {{r_sm}};
+}
+
+QMenu::item:selected {
+    background: {{accent_soft_strong}};
+    color: {{text}};
+}
+
+QMenu::item:disabled {
+    color: {{text_disabled}};
+}
+
+QMenu::item:checked {
+    color: {{accent_text}};
+}
+
+QMenu::separator {
+    height: 1px;
+    background: {{glass_border}};
+    margin: 6px {{sp_xs}};
+}
+
+/* ------------------------------------------------------------------ dialog */
+QDialog#SettingsDialog QLabel[role="title"] {
+    font-size: {{fs_title}};
+}
+
+/* Qt's own colour picker (Custom accent) inherits a readable opaque surface. */
+QColorDialog {
+    background: {{surface}};
+}
+
+QColorDialog QLabel,
+QColorDialog QSpinBox,
+QColorDialog QLineEdit {
+    color: {{text}};
+}
+
+QLineEdit,
+QSpinBox {
+    background: {{input_bg}};
+    color: {{text}};
+    border: 1px solid {{input_border}};
+    border-radius: {{r_sm}};
+    padding: {{sp_xxs}} {{sp_xs}};
+    selection-background-color: {{selection_bg}};
+}
+
+QLineEdit:focus,
+QSpinBox:focus {
+    border: 1px solid {{accent}};
+}

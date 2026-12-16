@@ -1,0 +1,513 @@
+"""
+Speech-to-text inference for WhisperFlow, built on faster-whisper (CTranslate2).
+
+Responsibilities:
+
+* resolve the compute device ("auto" -> CUDA when CTranslate2 sees a GPU,
+  otherwise CPU int8) and fall back to CPU int8 when CUDA fails. On Windows
+  the usual failure is missing cuDNN / cuBLAS DLLs, which CTranslate2 often
+  only reports at the *first inference*, not at model construction, so the
+  fallback is applied both in :meth:`Transcriber.load` and around inference;
+* run partial (fast, greedy) and final (beam search, internal VAD) passes;
+* guard against Whisper's classic hallucinations on silence/noise;
+* detect the spoken language once, then lock it so later windows do not flip
+  between languages on short or ambiguous audio.
+
+The faster-whisper import is guarded so this module can be imported (and
+byte-compiled) on machines where the dependency is missing; :meth:`load` then
+raises a clear :class:`RuntimeError`.
+
+Threading: CTranslate2 models are not meant to be driven from several threads
+at once through one Python object, and the segment generator returned by
+``WhisperModel.transcribe`` decodes lazily, so a single :class:`threading.Lock`
+covers model construction, the ``transcribe`` call *and* the consumption of
+its generator.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from whisperflow.config import ModelConfig
+from whisperflow.events import AppState, AudioSegment, StatusEvent, TranscriptEvent
+
+logger = logging.getLogger(__name__)
+
+# The Hugging Face cache falls back to file copies on Windows without Developer Mode;
+# the warning about it is noise for end users.
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+
+def _register_cuda_dlls() -> None:
+    """Make pip-installed CUDA libraries (nvidia-cublas-cu12, nvidia-cudnn-cu12) loadable.
+
+    CTranslate2 loads cublas64_12.dll / cudnn*.dll lazily with LoadLibrary, which does
+    not look inside site-packages. Adding each wheel's ``bin`` folder to the DLL search
+    path (and PATH, which LoadLibrary also honours) lets GPU inference work without a
+    system-wide CUDA install. No-op on non-Windows or when the wheels are absent.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import nvidia  # type: ignore[import-not-found]  # namespace package from the wheels
+    except ImportError:
+        return
+    for root in getattr(nvidia, "__path__", []):
+        for bin_dir in Path(root).glob("*/bin"):
+            try:
+                os.add_dll_directory(str(bin_dir))
+            except OSError:
+                continue
+            os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+
+
+_register_cuda_dlls()
+
+try:  # heavy optional dependency: keep the module importable without it
+    from faster_whisper import WhisperModel  # type: ignore[import-not-found]
+except Exception as _exc:  # ImportError, or a broken native install (OSError)
+    WhisperModel = None  # type: ignore[assignment,misc]
+    _FW_IMPORT_ERROR: Exception | None = _exc
+else:
+    _FW_IMPORT_ERROR = None
+
+try:
+    import ctranslate2  # type: ignore[import-not-found]
+except Exception:
+    ctranslate2 = None  # type: ignore[assignment]
+
+# --------------------------------------------------------------------------- tuning
+
+WHISPER_SAMPLE_RATE = 16_000
+#: Windows shorter than this are not worth an inference pass.
+MIN_AUDIO_S = 0.2
+#: Minimum final duration before trusting language detection enough to lock it.
+LANG_DETECT_MIN_AUDIO_S = 1.5
+#: Minimum detection probability required to lock the language.
+LANG_LOCK_MIN_PROB = 0.5
+#: Max characters of the initial prompt (Whisper allows ~224 tokens; staying
+#: short keeps the decoder from copying the prompt into the output).
+MAX_PROMPT_CHARS = 200
+
+# Per-segment hallucination guards (same spirit as openai-whisper's defaults).
+NO_SPEECH_PROB_MAX = 0.6
+AVG_LOGPROB_MIN = -1.0
+COMPRESSION_RATIO_MAX = 2.4
+#: Audio RMS below which a "phantom phrase" is assumed to be hallucinated.
+LOW_RMS = 0.02
+
+#: Phrases Whisper is known to invent on silence/noise (training data was full
+#: of subtitled videos). Compared after lowercasing and stripping punctuation.
+PHANTOM_EXACT: frozenset[str] = frozenset({
+    # pt
+    "obrigado", "obrigada", "obrigado por assistir", "obrigada por assistir",
+    "tchau", "tchau tchau", "até a próxima", "até mais", "valeu",
+    "e aí", "legendas pela comunidade amaraorg", "inscrevase no canal",
+    # en
+    "thank you", "thanks", "thank you very much", "thank you for watching",
+    "thanks for watching", "bye", "you", "okay", "so", "please subscribe",
+})
+#: Prefixes that mark a phantom phrase regardless of what follows.
+PHANTOM_PREFIXES: tuple[str, ...] = (
+    "legendas pela comunidade", "legenda por", "legendado por", "inscrevase",
+    "subtitles by", "subtitle by", "transcription by", "transcribed by",
+    "captions by", "please subscribe", "like and subscribe",
+)
+_MUSIC_OR_SYMBOLS_RE = re.compile(r"^[\W_♪♫]*$", re.UNICODE)
+_PHANTOM_NORM_RE = re.compile(r"[^\w\s]", re.UNICODE)
+
+#: Compute types valid on each device (subset we choose from).
+_CUDA_COMPUTE = ("float16", "int8_float16", "int8", "float32", "bfloat16", "int8_bfloat16")
+_CPU_COMPUTE = ("int8", "int8_float32", "float32", "int16")
+
+
+def _normalize_phrase(text: str) -> str:
+    return " ".join(_PHANTOM_NORM_RE.sub("", text.lower()).split())
+
+
+def is_phantom_phrase(text: str) -> bool:
+    """True if ``text`` is one of Whisper's well-known silence hallucinations."""
+    if _MUSIC_OR_SYMBOLS_RE.match(text):
+        return True
+    norm = _normalize_phrase(text)
+    return norm in PHANTOM_EXACT or norm.startswith(PHANTOM_PREFIXES)
+
+
+class Transcriber:
+    """faster-whisper wrapper producing :class:`TranscriptEvent` objects.
+
+    Args:
+        cfg: model configuration.
+        on_status: optional callback receiving :class:`StatusEvent` updates
+            (loading / ready / fallback / error). Called from whatever thread
+            invokes :meth:`load` / :meth:`transcribe`; the receiver must marshal
+            to the GUI thread itself (main.py uses a Qt signal).
+
+    Text in returned events is RAW model output; ``main`` applies TextCleaner.
+    """
+
+    def __init__(self, cfg: ModelConfig, on_status: Callable[[StatusEvent], None] | None = None) -> None:
+        self.cfg = cfg
+        self._on_status = on_status
+        self._lock = threading.Lock()
+        self._model: Any = None
+        self._device: str | None = None
+        self._compute_type: str | None = None
+        # Language handling: a configured language is locked from the start.
+        self._language: str | None = cfg.language or None
+        self._language_locked: bool = self._language is not None
+
+    # ------------------------------------------------------------------ properties
+    @property
+    def loaded(self) -> bool:
+        return self._model is not None
+
+    @property
+    def device(self) -> str | None:
+        return self._device
+
+    @property
+    def compute_type(self) -> str | None:
+        return self._compute_type
+
+    @property
+    def language(self) -> str | None:
+        """Locked (or configured) language, None while still auto-detecting."""
+        return self._language if self._language_locked else None
+
+    @property
+    def detail(self) -> str:
+        """Human-readable model summary, e.g. ``"small · int8 · cpu"``."""
+        return f"{self.cfg.model_size} · {self._compute_type or '?'} · {self._device or '?'}"
+
+    def reset_language(self) -> None:
+        """Forget an auto-detected language (configured languages stay locked)."""
+        if not self.cfg.language:
+            self._language = None
+            self._language_locked = False
+
+    # ------------------------------------------------------------------ status
+    def _emit(self, state: AppState, message: str = "", detail: str = "") -> None:
+        if self._on_status is None:
+            return
+        try:
+            self._on_status(StatusEvent(state=state, message=message, detail=detail))
+        except Exception:  # a broken listener must never break inference
+            logger.exception("on_status callback raised")
+
+    # ------------------------------------------------------------------ loading
+    def _resolve_device(self) -> tuple[str, str]:
+        """Pick (device, compute_type) from the config and the hardware."""
+        want = (self.cfg.device or "auto").lower()
+        device = want
+        if want == "auto":
+            device = "cpu"
+            if ctranslate2 is not None:
+                try:
+                    if ctranslate2.get_cuda_device_count() > 0:
+                        device = "cuda"
+                except Exception:  # broken CUDA runtime -> CPU
+                    logger.info("CUDA probe failed; using CPU", exc_info=True)
+        if device not in ("cpu", "cuda"):
+            logger.warning("Unknown device %r; using CPU", device)
+            device = "cpu"
+
+        ct = (self.cfg.compute_type or "").lower()
+        if device == "cuda":
+            # The config default "int8" is a CPU-oriented choice; on GPU float16
+            # is both faster and more accurate. Explicit GPU types are kept.
+            if ct not in _CUDA_COMPUTE or ct == "int8":
+                ct = self._best_cuda_compute()
+        elif ct not in _CPU_COMPUTE:
+            ct = "int8"
+        return device, ct
+
+    @staticmethod
+    def _best_cuda_compute() -> str:
+        supported: set[str] = set()
+        if ctranslate2 is not None:
+            try:
+                supported = set(ctranslate2.get_supported_compute_types("cuda"))
+            except Exception:
+                supported = set()
+        for ct in ("float16", "int8_float16"):
+            if not supported or ct in supported:
+                return ct
+        return "int8"
+
+    def _create_model(self, device: str, compute_type: str) -> Any:
+        assert WhisperModel is not None
+        return WhisperModel(
+            self.cfg.model_size,
+            device=device,
+            compute_type=compute_type,
+            cpu_threads=max(0, int(self.cfg.cpu_threads or 0)),
+        )
+
+    def load(self) -> None:
+        """Load the model (blocking; first run may download it).
+
+        Raises:
+            RuntimeError: faster-whisper is missing, or the model cannot be
+                loaded even on CPU.
+        """
+        if WhisperModel is None:
+            msg = ("faster-whisper is not installed (or failed to import: "
+                   f"{_FW_IMPORT_ERROR}). Install it with: pip install faster-whisper")
+            self._emit(AppState.ERROR, "faster-whisper missing", msg)
+            raise RuntimeError(msg)
+
+        device, compute = self._resolve_device()
+        self._emit(AppState.LOADING, f"Loading model '{self.cfg.model_size}'…",
+                   f"{self.cfg.model_size} · {compute} · {device}")
+        logger.info("Loading faster-whisper model=%s device=%s compute=%s",
+                    self.cfg.model_size, device, compute)
+        t0 = time.perf_counter()
+        with self._lock:
+            try:
+                model = self._create_model(device, compute)
+            except Exception as exc:
+                if device != "cuda":
+                    self._emit(AppState.ERROR, "Failed to load model", str(exc))
+                    raise RuntimeError(f"Could not load Whisper model "
+                                       f"'{self.cfg.model_size}': {exc}") from exc
+                model, device, compute = self._fallback_to_cpu_locked(exc)
+            self._model, self._device, self._compute_type = model, device, compute
+        logger.info("Model ready in %.1f s (%s)", time.perf_counter() - t0, self.detail)
+        self._emit(AppState.READY, "Model ready", self.detail)
+
+    def _fallback_to_cpu_locked(self, exc: BaseException) -> tuple[Any, str, str]:
+        """Replace a failing CUDA model with a CPU int8 one. Caller holds the lock."""
+        logger.warning("CUDA unavailable (%s); falling back to CPU int8. On Windows this "
+                       "usually means cuDNN/cuBLAS DLLs are missing from PATH.", exc)
+        self._emit(AppState.LOADING, "CUDA failed — falling back to CPU",
+                   f"{self.cfg.model_size} · int8 · cpu ({type(exc).__name__}: {exc})")
+        self._model = None
+        try:
+            model = self._create_model("cpu", "int8")
+        except Exception as cpu_exc:
+            self._emit(AppState.ERROR, "Failed to load model", str(cpu_exc))
+            raise RuntimeError(f"Could not load Whisper model '{self.cfg.model_size}' "
+                               f"on CUDA ({exc}) nor CPU ({cpu_exc})") from cpu_exc
+        return model, "cpu", "int8"
+
+    # ------------------------------------------------------------------ inference core
+    def _run_locked(self, audio: np.ndarray, kwargs: dict[str, Any]) -> tuple[list[Any], Any]:
+        """Run one inference pass, fully consuming the lazy segment generator.
+
+        On a CUDA runtime error (typically missing cuDNN/cuBLAS discovered at
+        first use) the model is reloaded on CPU int8 and the pass retried once.
+        Caller holds ``self._lock``.
+        """
+        if self._model is None:
+            raise RuntimeError("Transcriber.load() must be called before transcribing")
+        try:
+            segments, info = self._model.transcribe(audio, **kwargs)
+            return list(segments), info
+        except Exception as exc:
+            if self._device != "cuda":
+                raise
+            model, device, compute = self._fallback_to_cpu_locked(exc)
+            self._model, self._device, self._compute_type = model, device, compute
+            self._emit(AppState.READY, "Running on CPU", self.detail)
+            segments, info = self._model.transcribe(audio, **kwargs)
+            return list(segments), info
+
+    def warmup(self) -> None:
+        """Push 1 s of silence through the model to pay first-call costs up front.
+
+        Failures are logged, not raised: warm-up is an optimisation only.
+        """
+        silence = np.zeros(WHISPER_SAMPLE_RATE, dtype=np.float32)
+        t0 = time.perf_counter()
+        try:
+            with self._lock:
+                self._run_locked(silence, {
+                    "language": self._language or "en",  # skip language detection
+                    "beam_size": 1,
+                    "without_timestamps": True,
+                    "vad_filter": False,
+                    "condition_on_previous_text": False,
+                    "temperature": 0.0,
+                })
+            logger.info("Warm-up done in %.0f ms", (time.perf_counter() - t0) * 1000)
+        except Exception:
+            logger.warning("Warm-up failed", exc_info=True)
+
+    def _build_prompt(self, tail: str | None) -> str | None:
+        """cfg.initial_prompt (vocabulary, kept first) + the end of ``tail``.
+
+        Total length is capped at :data:`MAX_PROMPT_CHARS`. The tail is cut on
+        a word boundary from its *end*, since the most recent words are the
+        most useful context for continuity.
+        """
+        vocab = (self.cfg.initial_prompt or "").strip()[:MAX_PROMPT_CHARS]
+        tail = " ".join((tail or "").split())
+        room = MAX_PROMPT_CHARS - len(vocab) - (1 if vocab else 0)
+        if tail and room > 0:
+            if len(tail) > room:
+                tail = tail[-room:]
+                space = tail.find(" ")
+                tail = tail[space + 1:] if 0 <= space < len(tail) - 1 else tail
+            parts = [p for p in (vocab, tail) if p]
+        else:
+            parts = [vocab] if vocab else []
+        prompt = " ".join(parts)
+        return prompt or None
+
+    @staticmethod
+    def _prepare_audio(seg: AudioSegment) -> np.ndarray:
+        audio = np.asarray(seg.audio, dtype=np.float32).reshape(-1)
+        if seg.sample_rate != WHISPER_SAMPLE_RATE and audio.size:
+            # Linear-interpolation resample: adequate for speech and avoids a
+            # scipy dependency. The pipeline normally already runs at 16 kHz.
+            n_out = int(round(audio.size * WHISPER_SAMPLE_RATE / float(seg.sample_rate)))
+            x_old = np.linspace(0.0, 1.0, num=audio.size, endpoint=False)
+            x_new = np.linspace(0.0, 1.0, num=max(n_out, 1), endpoint=False)
+            audio = np.interp(x_new, x_old, audio).astype(np.float32)
+        return np.clip(audio, -1.0, 1.0)
+
+    # ------------------------------------------------------------------ public inference
+    def transcribe(self, seg: AudioSegment, prompt: str | None = None) -> TranscriptEvent:
+        """Transcribe one segment and return a :class:`TranscriptEvent` with raw text.
+
+        Args:
+            seg: audio from the Segmenter (partial or final).
+            prompt: recent committed text used as context for finals only
+                (combined with ``cfg.initial_prompt``).
+
+        Errors during inference are logged and reported via ``on_status``; an
+        event with empty text is returned so the pipeline keeps flowing.
+
+        Raises:
+            RuntimeError: if called before :meth:`load`.
+        """
+        if self._model is None:
+            raise RuntimeError("Transcriber.load() must be called before transcribing")
+
+        audio = self._prepare_audio(seg)
+        audio_s = audio.size / float(WHISPER_SAMPLE_RATE)
+        event = TranscriptEvent(utterance_id=seg.utterance_id, text="", is_final=seg.is_final,
+                                language=self.language, audio_s=audio_s)
+        if audio_s < MIN_AUDIO_S:
+            return event
+
+        rms = float(np.sqrt(np.mean(np.square(audio, dtype=np.float64)))) if audio.size else 0.0
+        kwargs = self._decode_options(seg.is_final, prompt)
+
+        t0 = time.perf_counter()
+        try:
+            with self._lock:
+                segments, info = self._run_locked(audio, kwargs)
+        except RuntimeError as exc:
+            if "load()" in str(exc):
+                raise
+            return self._inference_failed(event, exc)
+        except Exception as exc:
+            return self._inference_failed(event, exc)
+        inference_s = time.perf_counter() - t0
+
+        text = self._filter_segments(segments, rms)
+        self._maybe_lock_language(seg, info, audio_s)
+
+        event.text = text
+        event.language = self._language if self._language_locked else getattr(info, "language", None)
+        event.latency_ms = inference_s * 1000.0
+        event.rtf = inference_s / audio_s if audio_s > 0 else 0.0
+        logger.debug("utt=%d final=%s audio=%.2fs infer=%.0fms rtf=%.2f lang=%s text=%r",
+                     seg.utterance_id, seg.is_final, audio_s, event.latency_ms, event.rtf,
+                     event.language, text)
+        return event
+
+    def _inference_failed(self, event: TranscriptEvent, exc: BaseException) -> TranscriptEvent:
+        logger.exception("Inference failed for utterance %d", event.utterance_id)
+        self._emit(AppState.ERROR, "Transcription failed", f"{type(exc).__name__}: {exc}")
+        return event
+
+    def _decode_options(self, is_final: bool, prompt: str | None) -> dict[str, Any]:
+        """faster-whisper decoding options for a partial or a final pass.
+
+        Partials favour latency: greedy, a single temperature (no fallback
+        re-decoding), no internal VAD. They still get ``cfg.initial_prompt`` so
+        custom vocabulary shows up consistently in the live preview, but the
+        rolling context tail is reserved for finals as specified.
+        Finals favour accuracy: beam search, temperature fallback when the
+        compression/log-prob checks fail, and optional Silero VAD to trim
+        leading/trailing noise.
+        """
+        opts: dict[str, Any] = {
+            "language": self._language if self._language_locked else None,
+            "task": "transcribe",
+            "without_timestamps": True,
+            "condition_on_previous_text": False,
+            "compression_ratio_threshold": COMPRESSION_RATIO_MAX,
+            "log_prob_threshold": AVG_LOGPROB_MIN,
+            "no_speech_threshold": NO_SPEECH_PROB_MAX,
+        }
+        if is_final:
+            opts.update(
+                beam_size=max(1, int(self.cfg.final_beam_size)),
+                vad_filter=bool(self.cfg.use_internal_vad),
+                temperature=(0.0, 0.2, 0.4, 0.6),
+                initial_prompt=self._build_prompt(prompt),
+            )
+        else:
+            opts.update(
+                beam_size=max(1, int(self.cfg.beam_size)),
+                vad_filter=False,
+                temperature=0.0,
+                initial_prompt=self._build_prompt(None),
+            )
+        return opts
+
+    @staticmethod
+    def _filter_segments(segments: list[Any], rms: float) -> str:
+        """Join segment texts, dropping likely hallucinations."""
+        kept: list[str] = []
+        for s in segments:
+            text = (getattr(s, "text", "") or "").strip()
+            if not text:
+                continue
+            no_speech = float(getattr(s, "no_speech_prob", 0.0) or 0.0)
+            avg_lp = float(getattr(s, "avg_logprob", 0.0) or 0.0)
+            comp = float(getattr(s, "compression_ratio", 0.0) or 0.0)
+            if no_speech > NO_SPEECH_PROB_MAX and avg_lp < AVG_LOGPROB_MIN:
+                logger.debug("drop (no speech %.2f, logprob %.2f): %r", no_speech, avg_lp, text)
+                continue
+            if comp > COMPRESSION_RATIO_MAX:
+                logger.debug("drop (compression %.2f): %r", comp, text)
+                continue
+            if _MUSIC_OR_SYMBOLS_RE.match(text):
+                logger.debug("drop (symbols only): %r", text)
+                continue
+            if rms < LOW_RMS and is_phantom_phrase(text):
+                logger.debug("drop (phantom phrase at rms %.4f): %r", rms, text)
+                continue
+            kept.append(text)
+        joined = " ".join(kept).strip()
+        # A whole utterance that is nothing but a phantom phrase on quiet audio
+        # (possibly split over several segments) is dropped as well.
+        if joined and rms < LOW_RMS and is_phantom_phrase(joined):
+            logger.debug("drop utterance (phantom at rms %.4f): %r", rms, joined)
+            return ""
+        return joined
+
+    def _maybe_lock_language(self, seg: AudioSegment, info: Any, audio_s: float) -> None:
+        """Lock the language after the first confident detection on a final."""
+        if self._language_locked or not seg.is_final or audio_s < LANG_DETECT_MIN_AUDIO_S:
+            return
+        lang = getattr(info, "language", None)
+        prob = float(getattr(info, "language_probability", 0.0) or 0.0)
+        if lang and prob >= LANG_LOCK_MIN_PROB:
+            self._language = lang
+            self._language_locked = True
+            logger.info("Language locked to %r (p=%.2f)", lang, prob)
