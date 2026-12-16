@@ -260,6 +260,7 @@ class PremiumUI(QObject):
         d.requestToggleListen.connect(self.requestToggleListen.emit)
         d.requestFocusView.connect(lambda: self.set_view("focus"))
         d.requestSettings.connect(self.open_settings)
+        d.requestPickMic.connect(lambda: self.open_settings("microphone"))
         d.requestCopy.connect(self.requestCopyLast.emit)
         d.requestClear.connect(self._on_clear)
         d.requestHide.connect(self.hide)
@@ -515,10 +516,14 @@ class PremiumUI(QObject):
         self.dock.history.clear_all()
 
     @guarded
-    def open_settings(self) -> None:
+    def open_settings(self, page: str = "") -> None:
+        """Open Settings (optionally on a section, e.g. ``"microphone"``)."""
+        page = page if isinstance(page, str) else ""
         if self._dialog is not None:
             self._dialog.raise_()
             self._dialog.activateWindow()
+            if page in self._dialog._pages:
+                self._dialog.show_page(page)
             return
         parent = self.dock if (self._visible and self._view == "docked") else None
         active = str(getattr(self.model_cfg, "model_size", "") or self._prefs.get("model_size") or "")
@@ -528,6 +533,8 @@ class PremiumUI(QObject):
         dlg.saved.connect(self._on_settings_saved)
         dlg.finished.connect(self._on_dialog_finished)
         self._dialog = dlg
+        if page in dlg._pages:
+            dlg.show_page(page)
         dlg.center_on(parent)
         dlg.open()                 # modal, but does not spin a nested event loop
 

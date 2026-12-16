@@ -32,6 +32,7 @@ from .ui_components import (
     QT_AVAILABLE,
     GlassPanel,
     IconButton,
+    ProgressStrip,
     apply_drop_shadow,
     guarded,
     qcolor,
@@ -42,7 +43,7 @@ from .ui_components import (
 log = logging.getLogger(__name__)
 
 if QT_AVAILABLE:
-    from PyQt6.QtCore import QEasingCurve, QObject, QPoint, QRectF, Qt, QVariantAnimation, pyqtSignal
+    from PyQt6.QtCore import QEasingCurve, QObject, QPoint, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
     from PyQt6.QtGui import QColor, QGuiApplication, QPainter
     from PyQt6.QtWidgets import (
         QAbstractButton,
@@ -372,6 +373,8 @@ class SettingsDialog(QDialog):
     def _page_appearance(self, values: dict[str, Any]) -> "QWidget":
         w, lay = self._page()
         lay.addWidget(_role(QLabel("APARÊNCIA"), "heading"))
+        intro = _role(QLabel("As mudanças aparecem na hora; “Salvar” as guarda."), "description")
+        lay.addWidget(intro)
         op_row = QHBoxLayout()
         op_row.addWidget(QLabel("Opacidade"))
         op_row.addStretch(1)
@@ -408,7 +411,7 @@ class SettingsDialog(QDialog):
         acc = QHBoxLayout(self.accent_row)
         acc.setContentsMargins(0, 0, 0, 0)
         acc.setSpacing(8)
-        acc.addWidget(_role(QLabel("Cor de destaque"), "caption"))
+        acc.addWidget(QLabel("Cor de destaque"))
         acc.addStretch(1)
         self.swatch_group = QButtonGroup(self)
         self.swatch_group.setExclusive(True)
@@ -429,14 +432,40 @@ class SettingsDialog(QDialog):
         pick.setCursor(Qt.CursorShape.PointingHandCursor)
         pick.clicked.connect(lambda *_: self._pick_accent())
         acc.addWidget(pick)
+        self._pick_btn = pick
         lay.addWidget(self.accent_row)
+        self.accent_hint = _role(QLabel(""), "muted")
+        self.accent_hint.setWordWrap(True)
+        lay.addWidget(self.accent_hint)
+
+        # Live sample: what the theme / accent / opacity choices look like on real controls.
+        sep = _role(QFrame(), "separator")
+        sep.setFixedHeight(1)
+        lay.addWidget(sep)
+        lay.addWidget(_role(QLabel("PRÉVIA"), "heading"))
+        sample = _role(QFrame(), "segmented")
+        sl = QHBoxLayout(sample)
+        sl.setContentsMargins(12, 12, 12, 12)
+        sl.setSpacing(12)
+        ok = QPushButton("Começar a ouvir")
+        ok.setProperty("variant", "primary")
+        ok.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        chip = _role(QLabel("PT"), "chip", tone="neutral", size="small")
+        accent_chip = _role(QLabel("OVERLAY"), "chip")
+        bar = ProgressStrip()
+        bar.set_value(0.6)
+        sl.addWidget(ok)
+        sl.addWidget(accent_chip)
+        sl.addWidget(chip)
+        sl.addWidget(bar, 1)
+        lay.addWidget(sample)
         lay.addStretch(1)
 
         self.opacity.valueChanged.connect(lambda *_: self._on_preview())
         self.theme_group.buttonClicked.connect(lambda *_: self._on_theme_clicked())
         self._sync_swatches()
         self._update_opacity_label()
-        self.accent_row.setVisible(self.theme_key() == "custom")
+        self._sync_accent_enabled()
         return w
 
     def _page_shortcuts(self, values: dict[str, Any]) -> "QWidget":
@@ -450,7 +479,7 @@ class SettingsDialog(QDialog):
         self._hotkey_notes: dict[str, QLabel] = {}
         for key, label, default in HOTKEY_FIELDS:
             field = HotkeyField(str(values.get(key) or default), default, self.panel)
-            field.changed.connect(lambda *_a: self._validate())
+            field.changed.connect(lambda *_a, k=key: self._on_hotkey_recorded(k))
             note = _role(QLabel(""), "caption")
             note.setWordWrap(True)
             note.hide()
@@ -462,7 +491,7 @@ class SettingsDialog(QDialog):
         reset = QPushButton("Restaurar atalhos padrão")
         reset.setProperty("variant", "ghost")
         reset.clicked.connect(lambda *_: self._reset_hotkeys())
-        lay.addWidget(reset, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addWidget(reset, 0, Qt.AlignmentFlag.AlignRight)     # same right edge as the shortcut fields
         lay.addStretch(1)
         self._validate()
         return w
@@ -524,6 +553,7 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.gpu_bar)
         lay.addWidget(self.gpu_btn, 0, Qt.AlignmentFlag.AlignLeft)
         if not self._has_gpu:
+            self._gpu_tone("muted")
             self.gpu_status.setText("Nenhuma placa NVIDIA")
             self.gpu_note.setText("Não encontramos uma placa NVIDIA com driver instalado. "
                                   "O Ecoa usa o processador (CPU), que funciona bem.")
@@ -534,10 +564,17 @@ class SettingsDialog(QDialog):
             self._gpu.finished.connect(self._on_gpu_finished)
         self._refresh_gpu()
 
+    def _gpu_tone(self, tone: str) -> None:
+        self.gpu_status.setProperty("tone", tone)
+        st = self.gpu_status.style()
+        st.unpolish(self.gpu_status)
+        st.polish(self.gpu_status)
+
     def _refresh_gpu(self) -> None:
         running = bool(self._gpu and self._gpu.running)
         installed = gpu_setup.cuda_installed()
         if running:
+            self._gpu_tone("warning")
             self.gpu_status.setText("Baixando…")
             self.gpu_btn.setEnabled(False)
             self.gpu_btn.setText("Baixando…")
@@ -545,11 +582,13 @@ class SettingsDialog(QDialog):
             self.gpu_bar.setValue(int((self._gpu.last_fraction if self._gpu else 0) * 1000))
             self.gpu_note.setText(self._gpu.last_message if self._gpu else "")
         elif installed:
+            self._gpu_tone("success")
             self.gpu_status.setText("Ativa")
             self.gpu_note.setText("A aceleração está instalada. Modelos grandes ficam bem mais rápidos.")
             self.gpu_btn.hide()
             self.gpu_bar.hide()
         else:
+            self._gpu_tone("warning")                  # not an error, but not active either: amber
             self.gpu_status.setText("Não instalada")
             err = self._gpu.last_error if self._gpu else ""
             self.gpu_note.setText(f"Não foi possível concluir: {err}" if err else
@@ -637,6 +676,21 @@ class SettingsDialog(QDialog):
         self.btn_save.setEnabled(first_error is None)
         return first_error
 
+    def _on_hotkey_recorded(self, key: str) -> None:
+        """Validate, and confirm visibly that the new combo was captured (it applies on Salvar)."""
+        self._validate()
+        note = self._hotkey_notes[key]
+        if note.isVisible():                       # an error/warning is already showing: keep it
+            return
+        from ecoa.hotkeys import format_combo
+        note.setProperty("tone", "success")
+        note.setText(f"✓ Atalho gravado: {format_combo(self._hotkey_fields[key].combo)} — vale ao Salvar")
+        note.show()
+        st = note.style()
+        st.unpolish(note)
+        st.polish(note)
+        QTimer.singleShot(3500, self._validate)    # then back to the quiet state
+
     def _reset_hotkeys(self) -> None:
         for key, _label, default in HOTKEY_FIELDS:
             self._hotkey_fields[key].set_combo(default)
@@ -650,8 +704,18 @@ class SettingsDialog(QDialog):
 
     @guarded
     def _on_theme_clicked(self) -> None:
-        self.accent_row.setVisible(self.theme_key() == "custom")
+        self._sync_accent_enabled()
         self._on_preview()
+
+    def _sync_accent_enabled(self) -> None:
+        """Swatches are always shown. On the dark theme picking one switches to Personalizado
+        (dark glass + that accent); the light theme keeps its fixed accent."""
+        light = self.theme_key() == "light"
+        for b in (*self._swatches.values(), self._pick_btn):
+            b.setEnabled(not light)
+        self.accent_hint.setText("O tema Claro usa a cor padrão. Escolha Escuro ou Personalizado "
+                                 "para trocar a cor de destaque." if light else
+                                 "Escolher uma cor usa o tema Personalizado (vidro escuro com a sua cor).")
 
     @guarded
     def _set_accent(self, hx: str) -> None:
@@ -660,6 +724,8 @@ class SettingsDialog(QDialog):
         except ValueError:
             return
         self._accent = hx.upper()
+        if self.theme_key() == "dark":                 # a chosen accent *is* the custom theme
+            self._theme_buttons["custom"].setChecked(True)
         self._sync_swatches()
         self._on_preview()
 

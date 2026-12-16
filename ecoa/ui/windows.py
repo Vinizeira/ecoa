@@ -371,6 +371,7 @@ class DockedWindow(QWidget):
     requestClear = pyqtSignal()
     requestHide = pyqtSignal()
     requestToggleMode = pyqtSignal()
+    requestPickMic = pyqtSignal()
     requestPositionMenu = pyqtSignal(object)     # QPoint (global) below the pin button
     requestContextMenu = pyqtSignal(object)      # QPoint (global)
     anchorChanged = pyqtSignal(str)
@@ -484,8 +485,14 @@ class DockedWindow(QWidget):
         self.banner_retry.setCursor(Qt.CursorShape.PointingHandCursor)
         self.banner_retry.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.banner_retry.clicked.connect(lambda *_: self.requestToggleListen.emit())
+        self.banner_mic = QPushButton("Escolher microfone")
+        self.banner_mic.setProperty("variant", "ghost")
+        self.banner_mic.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.banner_mic.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.banner_mic.clicked.connect(lambda *_: self.requestPickMic.emit())
         bl.addWidget(self.banner_text, 1)
         bl.addWidget(self.banner_retry)
+        bl.addWidget(self.banner_mic)
         self.banner.hide()
         self._root.addWidget(self.banner)
 
@@ -516,6 +523,7 @@ class DockedWindow(QWidget):
         self.history.contentChanged.connect(self._on_content)
         self.search.textChanged.connect(self.history.set_filter)
         self.empty.requestToggleListen.connect(self.requestToggleListen.emit)
+        self.empty.requestPickMic.connect(self.requestPickMic.emit)
         self._root.addWidget(body, 1)
 
         footer = QHBoxLayout()
