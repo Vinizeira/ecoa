@@ -417,7 +417,7 @@ Exemplo de leitura: uma frase de 4 s em CPU com `small` int8 ≈ 700 ms (endpoin
 
 **Publicação de releases (repositório público `ecoa-releases`)**
 
-O código-fonte fica no repositório privado `Vinizeira/ecoa`; os instaladores e as notas ficam no repositório público `Vinizeira/ecoa-releases`, que é de onde o instalador é baixado e de onde o atualizador do app lê a última versão. Duas formas de publicar lá:
+O código-fonte fica no repositório público `Vinizeira/ecoa` (GPL v3); os instaladores e as notas ficam no repositório público `Vinizeira/ecoa-releases`, que é de onde o instalador é baixado e de onde o atualizador do app lê a última versão. Duas formas de publicar lá:
 
 - **Automática:** o workflow `release.yml` (ao enviar a tag `v*`) também cria a release no repositório público se existir o secret `ECOA_RELEASES_TOKEN` (token fine-grained com **Contents: read/write** apenas em `Vinizeira/ecoa-releases`). Sem o secret, esse passo é ignorado.
 - **Manual:** com o `gh` logado, rode `packaging\publish_public_release.ps1 -Tag v0.1.5`. Ele baixa o instalador da release privada, confere o sha256 e cria a release pública.
