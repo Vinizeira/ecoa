@@ -29,7 +29,7 @@ Merge with **squash**. The branch is deleted automatically after the merge (repo
 
 1. `git switch -c release/X.Y.Z origin/develop`, bump the version (`ecoa/__init__.py`,
    `packaging/ecoa.iss`) and turn `Unreleased` in `CHANGELOG.md` into `X.Y.Z - <date>`.
-2. PR `release/X.Y.Z` → `main`, run the tests, merge.
+2. PR `release/X.Y.Z` → `main`, run the tests, merge with a **merge commit** (not squash), so `main` can be merged back into `develop` without conflicts.
 3. Tag `main`: `git tag vX.Y.Z origin/main; git push origin vX.Y.Z`. The Release workflow builds the
    installer and publishes the release (the in-app updater reads `releases/latest` of this repo).
 4. Merge `main` back into `develop` (PR `main` → `develop`) so both carry the version bump.
