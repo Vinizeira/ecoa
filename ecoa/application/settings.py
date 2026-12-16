@@ -16,10 +16,10 @@ class AudioConfig:
     vad_aggressiveness: int = 2
     energy_threshold: float = 0.012
     pre_roll_ms: int = 300
-    silence_to_end_ms: int = 700
+    silence_to_end_ms: int = 500
     min_speech_ms: int = 250
     max_segment_s: float = 30.0
-    partial_interval_s: float = 1.0
+    partial_interval_s: float = 0.4
     overlap_s: float = 1.0
     auto_stop_silence_s: int = 0
 
