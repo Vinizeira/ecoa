@@ -187,6 +187,17 @@ O método de injeção é `typing_method` (`"paste"` por padrão, rápido via cl
 
 O **push-to-talk sempre digita** no app em foco: ao apertar, o modo vira `typing` temporariamente; ao soltar, o segmento é fechado (`flush`) e o modo anterior é restaurado depois que o final foi digitado.
 
+### Bandeja primeiro e `--background`
+
+`Ecoa.exe --background` (alias `--minimized`) inicia só com o ícone da bandeja: sem janela e **sem modelo na memória**. O modelo carrega ao mostrar a janela (clique no ícone ou `Ctrl+Alt+E`) ou ao começar a ouvir, e é liberado após 5/10/30 min de inatividade (Configurações → Avançado). Trocar de modelo carrega o novo em segundo plano e mantém o atual ativo até o novo ficar pronto. Mudar só o idioma não recarrega nada.
+
+### Catálogo de modelos, microfone, palavras e limpeza
+
+- **Modelos de voz:** catálogo (Whisper, Parakeet, Nemotron, SenseVoice) com download verificado; os modelos não-Whisper usam sherpa-onnx na CPU.
+- **Microfone:** escolha do dispositivo, teste de nível e parada automática após silêncio.
+- **Palavras:** remoção de palavras de preenchimento e vocabulário próprio.
+- **Limpeza com IA (opt-in):** envia **somente o texto** final à API do Claude com a sua chave (guardada no Gerenciador de Credenciais do Windows); se falhar, insere o texto original. O áudio nunca sai do computador.
+
 ### Bandeja e menu de contexto
 
 O ícone da bandeja (e o clique direito no overlay) oferecem: **Start/Stop listening**, **Switch to typing/overlay mode**, **Hide/Show overlay**, **Compact view**, **Copy last**, **Clear** e **Quit Ecoa**. Fechar o overlay não encerra o app (ele continua na bandeja). O overlay é arrastável e lembra a posição (QSettings).
