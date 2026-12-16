@@ -40,7 +40,8 @@ version_info = VSVersionInfo(
 # ---------------------------------------------------------------- data & binaries
 datas = [
     (str(ROOT / "ecoa" / "ui" / "styles.qss"), "ecoa/ui"),
-    (str(ROOT / "ecoa" / "ui" / "assets"), "ecoa/ui/assets"),          # icons/*.svg, README
+    (str(ROOT / "ecoa" / "ui" / "assets"), "ecoa/ui/assets"),          # icons/*.svg, ecoa-icon.png, README
+    (str(ROOT / "ecoa" / "ui" / "assets" / "mascot"), "ecoa/ui/assets/mascot"),   # ecoa-bat-<state>.svg
 ]
 datas += collect_data_files("faster_whisper")            # assets/silero_vad_v6.onnx
 datas += collect_data_files("onnxruntime")

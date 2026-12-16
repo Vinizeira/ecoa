@@ -172,7 +172,9 @@ Exemplo: `python run.py --model small --language pt --mode typing`.
 | Push-to-talk (segurar para falar) | `Ctrl+Alt+Espaço` (`<ctrl>+<alt>+<space>`) | `push_to_talk` |
 | Ligar/desligar escuta contínua | `Ctrl+Alt+L` (`<ctrl>+<alt>+l`) | `toggle_listen` |
 | Alternar modo overlay ⇄ typing | `Ctrl+Alt+M` (`<ctrl>+<alt>+m`) | `toggle_mode` |
-| Mostrar/ocultar overlay | `Ctrl+Alt+H` (`<ctrl>+<alt>+h`) | `toggle_visibility` |
+| Mostrar/ocultar a janela (o app vive na bandeja) | `Ctrl+Alt+E` (`<ctrl>+<alt>+e`) | `toggle_visibility` |
+
+Todos os atalhos são editáveis em **Configurações → Atalhos** (clique no campo e pressione a combinação; o `config.json` é a fonte única) e são re-registrados na hora, sem reiniciar. A validação rejeita teclas sozinhas, combinações já usadas e combinações reservadas do Windows, e avisa quando falta Alt/Win (ex.: `Ctrl+E` conflita com apps).
 
 O método de injeção é `typing_method` (`"paste"` por padrão, rápido via clipboard; ou `"type"`, tecla a tecla).
 
