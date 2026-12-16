@@ -1,0 +1,4 @@
+# Build-only dependencies (not needed to run Ecoa from source).
+# Install on top of requirements.txt:  pip install -r requirements.txt -r requirements-build.txt
+pyinstaller>=6.6
+Pillow>=10.0        # packaging/make_icons.py: .ico + installer wizard bitmaps
