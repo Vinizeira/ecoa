@@ -1,7 +1,8 @@
 """
 Settings dialog (side-navigation layout) and the NVIDIA acceleration installer.
 
-Sections (left navigation): Aparência · Transcrição · Atalhos · Desempenho.
+Sections (left navigation): Aparência · Modelos de voz · Microfone · Palavras · Limpeza ·
+Atalhos · Avançado (the middle four live in :mod:`ecoa.ui.settings_sections`).
 
 Extending it (hook points for later tasks - speech-model catalogue, microphone picker,
 filler words / vocabulary, AI cleanup):
@@ -77,31 +78,8 @@ else:  # pragma: no cover
         return None
 
 
-#: Performance <-> Precision steps. Figures are approximate for faster-whisper with
-#: int8 on a modern 4-8 core CPU (speed = audio seconds per wall second).
-MODEL_STEPS: list[tuple[str, str, str]] = [
-    ("tiny", "Mais rápido", "~10x o tempo real na CPU · ~75 MB para baixar · ~0,4 GB de RAM. "
-                            "Resposta instantânea, mas erra mais palavras e sotaques."),
-    ("base", "Rápido", "~7x o tempo real · ~145 MB · ~0,5 GB de RAM. Bom para notas rápidas "
-                       "num ambiente silencioso."),
-    ("small", "Equilibrado", "~4x o tempo real · ~480 MB · ~1 GB de RAM. "
-                             "Padrão recomendado para ditado."),
-    ("medium", "Preciso", "~2x o tempo real · ~1,5 GB · ~2,5 GB de RAM. "
-                          "Bem melhor; uma placa NVIDIA ajuda."),
-    ("large-v3", "Máxima precisão", "~1x na CPU · ~3 GB · ~4,5 GB de RAM (int8). "
-                                    "Melhor acurácia e pontuação; GPU muito recomendada."),
-]
-MODEL_SIZES = [m[0] for m in MODEL_STEPS]
-
-LANGUAGES: list[tuple[str | None, str]] = [
-    (None, "Detectar automaticamente"),
-    ("pt", "Português"),
-    ("en", "English"),
-    ("es", "Español"),
-]
-
-IDLE_UNLOAD_CHOICES: list[tuple[int, str]] = [(5, "5 minutos"), (10, "10 minutos"),
-                                              (30, "30 minutos"), (0, "Nunca")]
+IDLE_UNLOAD_CHOICES: list[tuple[int, str]] = [(5, "5 minutos"), (15, "15 minutos"),
+                                              (30, "30 minutos"), (0, "Sempre")]
 
 ACCENT_SWATCHES = [DEFAULT_ACCENT, ALT_ACCENT, "#34D399", "#F59E0B", "#F472B6"]
 
@@ -236,12 +214,15 @@ class SettingsDialog(QDialog):
     HEIGHT = 560
 
     def __init__(self, values: dict[str, Any], parent: "QWidget | None" = None, *,
-                 gpu: "GpuInstaller | None" = None, has_gpu: bool | None = None) -> None:
+                 gpu: "GpuInstaller | None" = None, has_gpu: bool | None = None,
+                 models: Any = None, active_model: str = "") -> None:
         require_qt()
         super().__init__(parent)
         self._orig = dict(values)
         self._accent = str(values.get("accent") or DEFAULT_ACCENT)
         self._gpu = gpu
+        self._models = models                    # ModelDownloadManager (outlives the dialog)
+        self._active_model = active_model
         self._has_gpu = gpu_setup.has_nvidia_gpu() if has_gpu is None else bool(has_gpu)
         self._drag: QPoint | None = None
         self._providers: list[Callable[[], dict[str, Any]]] = []
@@ -312,10 +293,25 @@ class SettingsDialog(QDialog):
         foot.addWidget(self.btn_save)
         root.addLayout(foot)
 
+        from .settings_sections import CleanupPage, MicrophonePage, ModelsPage, WordsPage
+
+        self.models_page = ModelsPage(values, self._models, self._active_model)
+        self.mic_page = MicrophonePage(values)
+        self.words_page = WordsPage(values)
+        self.cleanup_page = CleanupPage(values)
         self.add_page("appearance", "Aparência", self._page_appearance(values))
-        self.add_page("transcription", "Transcrição", self._page_transcription(values))
+        self.add_page("models", "Modelos de voz", self.models_page)
+        self.add_page("microphone", "Microfone", self.mic_page)
+        self.add_page("words", "Palavras", self.words_page)
+        self.add_page("cleanup", "Limpeza", self.cleanup_page)
         self.add_page("shortcuts", "Atalhos", self._page_shortcuts(values))
-        self.add_page("performance", "Desempenho", self._page_performance(values))
+        self.add_page("advanced", "Avançado", self._page_performance(values))
+        for page in (self.models_page, self.mic_page, self.words_page, self.cleanup_page):
+            self.add_values_provider(page.values)
+        self.add_validator(self.cleanup_page.validate)
+        self.cleanup_page.enabled.toggled.connect(lambda *_: self._validate())
+        self.cleanup_page.key.textChanged.connect(lambda *_: self._validate())
+        self._validate()
         self.show_page("appearance")
 
     # ------------------------------------------------------------------ hook points
@@ -443,52 +439,6 @@ class SettingsDialog(QDialog):
         self.accent_row.setVisible(self.theme_key() == "custom")
         return w
 
-    def _page_transcription(self, values: dict[str, Any]) -> "QWidget":
-        w, lay = self._page()
-        lay.addWidget(_role(QLabel("TRANSCRIÇÃO"), "heading"))
-        model_row = QHBoxLayout()
-        model_row.addWidget(QLabel("Modelo"))
-        model_row.addStretch(1)
-        self.model_value = _role(QLabel(), "value")
-        model_row.addWidget(self.model_value)
-        lay.addLayout(model_row)
-        self.model = QSlider(Qt.Orientation.Horizontal)
-        self.model.setRange(0, len(MODEL_STEPS) - 1)
-        self.model.setPageStep(1)
-        self.model.setTickPosition(QSlider.TickPosition.TicksBelow)
-        self.model.setTickInterval(1)
-        self.model.setAccessibleName("Desempenho ou precisão")
-        size = str(values.get("model_size") or "small")
-        self.model.setValue(MODEL_SIZES.index(size) if size in MODEL_SIZES else 2)
-        lay.addWidget(self.model)
-        ends = QHBoxLayout()
-        ends.addWidget(_role(QLabel("⚡ Desempenho"), "muted"))
-        ends.addStretch(1)
-        ends.addWidget(_role(QLabel("Precisão ◎"), "muted"))
-        lay.addLayout(ends)
-        self.model_desc = _role(QLabel(), "description")
-        self.model_desc.setWordWrap(True)
-        self.model_desc.setMinimumHeight(40)
-        lay.addWidget(self.model_desc)
-        self.model_note = _role(QLabel("Trocar de modelo carrega o novo em segundo plano; "
-                                       "o atual continua funcionando até o novo ficar pronto."), "muted")
-        self.model_note.setWordWrap(True)
-        lay.addWidget(self.model_note)
-
-        self.language = QComboBox()
-        self.language.setMinimumWidth(220)
-        for code, label in LANGUAGES:
-            self.language.addItem(label, code)
-        cur = values.get("language")
-        cur = None if cur in (None, "", "auto") else str(cur)
-        self.language.setCurrentIndex(next((i for i, (c, _l) in enumerate(LANGUAGES) if c == cur), 0))
-        lay.addLayout(self._row("Idioma", self.language,
-                                "Mudar o idioma não recarrega o modelo."))
-        lay.addStretch(1)
-        self.model.valueChanged.connect(lambda *_: self._update_model_label())
-        self._update_model_label()
-        return w
-
     def _page_shortcuts(self, values: dict[str, Any]) -> "QWidget":
         w, lay = self._page()
         lay.addWidget(_role(QLabel("ATALHOS GLOBAIS"), "heading"))
@@ -519,16 +469,25 @@ class SettingsDialog(QDialog):
 
     def _page_performance(self, values: dict[str, Any]) -> "QWidget":
         w, lay = self._page(spacing=14)
-        lay.addWidget(_role(QLabel("DESEMPENHO"), "heading"))
+        lay.addWidget(_role(QLabel("AVANÇADO"), "heading"))
+        self.use_gpu = ToggleSwitch(bool(values.get("use_gpu", True)))
+        self.use_gpu.setAccessibleName("Usar GPU")
+        lay.addLayout(self._row("Usar GPU", self.use_gpu,
+                                "Usa a placa NVIDIA nos modelos Whisper quando possível. Se a GPU "
+                                "falhar ao carregar ou transcrever, o Ecoa volta sozinho para o "
+                                "processador e avisa. Modelos Parakeet/Nemotron/SenseVoice usam "
+                                "sempre o processador."))
         self.idle = QComboBox()
         self.idle.setMinimumWidth(160)
         for minutes, label in IDLE_UNLOAD_CHOICES:
             self.idle.addItem(label, minutes)
-        cur = int(values.get("idle_unload_min", 10) or 0)
-        self.idle.setCurrentIndex(next((i for i, (m, _l) in enumerate(IDLE_UNLOAD_CHOICES) if m == cur), 1))
-        lay.addLayout(self._row("Liberar memória após inatividade", self.idle,
-                                "O modelo sai da memória quando você fica parado; "
-                                "volta a carregar sozinho ao começar a ouvir."))
+        cur = int(values.get("idle_unload_min", 15) or 0)
+        if cur not in [m for m, _l in IDLE_UNLOAD_CHOICES]:
+            self.idle.addItem(f"{cur} minutos", cur)
+        self.idle.setCurrentIndex(self.idle.findData(cur))
+        lay.addLayout(self._row("Manter modelo carregado", self.idle,
+                                "Depois desse tempo sem uso o modelo sai da memória; ao começar a "
+                                "ouvir ele volta a carregar sozinho (“Carregando modelo…”)."))
         self.backdrop = ToggleSwitch(bool(values.get("native_backdrop", False)))
         self.backdrop.setAccessibleName("Desfoque nativo do Windows")
         lay.addLayout(self._row("Desfoque nativo do Windows (experimental)", self.backdrop,
@@ -630,14 +589,13 @@ class SettingsDialog(QDialog):
     def values(self) -> dict[str, Any]:
         theme = self.theme_key()
         out: dict[str, Any] = {
-            "model_size": MODEL_SIZES[self.model.value()],
-            "language": self.language.currentData(),
             "opacity": round(self.opacity.value() / 100.0, 2),
             "theme": theme,
             # Dark / Light ship with the signature cyan; Custom = dark glass + picked accent.
             "accent": self._accent if theme == "custom" else DEFAULT_ACCENT,
             "idle_unload_min": int(self.idle.currentData() or 0),
             "native_backdrop": bool(self.backdrop.isChecked()),
+            "use_gpu": bool(self.use_gpu.isChecked()),
         }
         out.update(self.hotkey_values())
         for fn in self._providers:
@@ -721,11 +679,6 @@ class SettingsDialog(QDialog):
                 b.setChecked(False)
             self.swatch_group.setExclusive(True)
 
-    def _update_model_label(self) -> None:
-        name, tag, desc = MODEL_STEPS[self.model.value()]
-        self.model_value.setText(f"{name} · {tag}")
-        self.model_desc.setText(desc)
-
     def _update_opacity_label(self) -> None:
         self.opacity_value.setText(f"{self.opacity.value()}%")
 
@@ -733,12 +686,18 @@ class SettingsDialog(QDialog):
     def _save(self) -> None:
         if self._validate() is not None:
             return
+        self.mic_page.stop_test()
+        try:
+            self.cleanup_page.commit()          # API key -> credential store (never emitted)
+        except Exception:  # noqa: BLE001 - never block saving the rest
+            log.warning("could not store the API key")
         self.saved.emit(self.values())
         self.accept()
 
     @guarded
     def reject(self) -> None:
         """Esc / Cancelar / fechar: revert any live preview, then close."""
+        self.mic_page.stop_test()
         self.previewChanged.emit({k: self._orig.get(k) for k in ("opacity", "theme", "accent")})
         super().reject()
 

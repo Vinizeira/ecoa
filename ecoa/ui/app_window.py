@@ -25,9 +25,11 @@ time the window is hidden a balloon explains where Ecoa went and how to reopen i
 
 Extra API: ``set_view("focus" | "docked")``, ``toggle_view()``, ``open_settings()``,
 ``clear()``, ``last_text``. ``requestSettings`` emits every preference when the user saves:
-``model_size, language, opacity, theme, accent, idle_unload_min, native_backdrop`` and the
+``model_size, language, opacity, theme, accent, idle_unload_min, native_backdrop``, the
 four hotkeys (``push_to_talk, toggle_listen, toggle_mode, toggle_visibility``, pynput
-syntax). Hotkeys live in config.json (``HotkeyConfig``) - the UI only mirrors them.
+syntax) and ``use_gpu, mic_device, auto_stop_silence_s, remove_fillers, vocabulary,
+window_title_hint, ai_cleanup`` (see :data:`PREF_KEYS`). The Anthropic API key is never part of
+it: the dialog stores it in the credential store itself. Hotkeys live in config.json (``HotkeyConfig``) - the UI only mirrors them.
 
 Keyboard: ``Ctrl+,`` opens Settings while the docked window is focused; ``Esc``
 closes the dialog (reverting the live preview).
@@ -109,7 +111,9 @@ _PILL_LABEL = {"loading": "Carregando", "ready": "Pronto", "listening": "Ouvindo
 
 #: preferences emitted by requestSettings (see module docstring)
 PREF_KEYS = ("model_size", "language", "opacity", "theme", "accent", "idle_unload_min",
-             "native_backdrop", "push_to_talk", "toggle_listen", "toggle_mode", "toggle_visibility")
+             "native_backdrop", "push_to_talk", "toggle_listen", "toggle_mode", "toggle_visibility",
+             "use_gpu", "mic_device", "auto_stop_silence_s", "remove_fillers", "vocabulary",
+             "window_title_hint", "ai_cleanup")
 
 
 def _state_key(state: Any) -> str:
@@ -131,7 +135,8 @@ class PremiumUI(QObject):
     visibilityChanged = pyqtSignal(bool)
 
     def __init__(self, cfg: "UIConfig | None" = None, parent: "QObject | None" = None,
-                 hotkeys: "HotkeyConfig | None" = None, model: "ModelConfig | None" = None) -> None:
+                 hotkeys: "HotkeyConfig | None" = None, model: "ModelConfig | None" = None,
+                 app_cfg: Any = None) -> None:
         require_qt()
         if QApplication.instance() is None:
             raise RuntimeError("Create a QApplication before PremiumUI")
@@ -139,6 +144,7 @@ class PremiumUI(QObject):
         self.cfg = cfg
         self.hotkeys = hotkeys
         self.model_cfg = model
+        self.app_cfg = app_cfg
         self._settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
         self._prefs = self._load_prefs()
         self._state = "loading"
@@ -158,6 +164,9 @@ class PremiumUI(QObject):
         self._tray_click.timeout.connect(self._tray_single_click)
         self.gpu_installer = GpuInstaller(self)
         self.gpu_installer.finished.connect(self._on_gpu_finished)
+        from .settings_sections import ModelDownloadManager
+        self.model_downloads = ModelDownloadManager(self)
+        self.model_downloads.finished.connect(self._on_model_download_finished)
 
         apply_theme(self._theme_from(self._prefs))
 
@@ -197,6 +206,21 @@ class PremiumUI(QObject):
             "toggle_listen": getattr(hk, "toggle_listen", "<ctrl>+<alt>+l"),
             "toggle_mode": getattr(hk, "toggle_mode", "<ctrl>+<alt>+m"),
             "toggle_visibility": getattr(hk, "toggle_visibility", "<ctrl>+<alt>+e"),
+            "use_gpu": str(getattr(mc, "device", "auto") or "auto") != "cpu",
+            **self._engine_prefs(),
+        }
+
+    def _engine_prefs(self) -> dict[str, Any]:
+        """Microphone / words / cleanup prefs from config.json (via the AppConfig)."""
+        app = self.app_cfg
+        audio, text = getattr(app, "audio", None), getattr(app, "text", None)
+        return {
+            "mic_device": getattr(audio, "device", None),
+            "auto_stop_silence_s": int(getattr(audio, "auto_stop_silence_s", 0) or 0),
+            "remove_fillers": bool(getattr(text, "remove_fillers", True)),
+            "vocabulary": list(getattr(text, "vocabulary", []) or []),
+            "window_title_hint": bool(getattr(text, "window_title_hint", False)),
+            "ai_cleanup": bool(getattr(text, "ai_cleanup", False)),
         }
 
     def _save_prefs(self) -> None:
@@ -497,7 +521,9 @@ class PremiumUI(QObject):
             self._dialog.activateWindow()
             return
         parent = self.dock if (self._visible and self._view == "docked") else None
-        dlg = SettingsDialog(self._prefs, parent, gpu=self.gpu_installer)
+        active = str(getattr(self.model_cfg, "model_size", "") or self._prefs.get("model_size") or "")
+        dlg = SettingsDialog(self._prefs, parent, gpu=self.gpu_installer,
+                             models=self.model_downloads, active_model=active)
         dlg.previewChanged.connect(self._on_preview)
         dlg.saved.connect(self._on_settings_saved)
         dlg.finished.connect(self._on_dialog_finished)
@@ -670,6 +696,16 @@ class PremiumUI(QObject):
         if self._dialog is not None:
             self._dialog.deleteLater()
         self._dialog = None
+
+    @guarded
+    def _on_model_download_finished(self, model_id: str, error: str) -> None:
+        from ecoa.model_catalog import find_spec
+        spec = find_spec(model_id)
+        name = spec.name if spec else model_id
+        if not error:
+            self.toast(f"{name} baixado — selecione e salve para usar", "success", 3000)
+        elif error != "cancelled":
+            self.toast(f"Falha ao baixar {name}", "error", 4000)
 
     @guarded
     def _on_gpu_finished(self, error: str) -> None:
