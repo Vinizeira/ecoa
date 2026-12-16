@@ -677,3 +677,32 @@ QProgressBar::chunk {
     border-radius: 4px;
     background: qlineargradient(x1: 0, y1: 0, x2: 1, y2: 0, stop: 0 {{accent}}, stop: 1 {{accent_2}});
 }
+
+/* ------------------------------------------------------------------ settings cards (speech models, vocabulary) */
+QFrame[role="card"] {
+    background: {{input_bg}};
+    border: 1px solid {{input_border}};
+    border-radius: {{r_md}};
+}
+
+QFrame[role="card"][selected="true"] {
+    background: {{accent_soft}};
+    border: 1px solid {{accent}};
+}
+
+QFrame[role="card"] QLabel {
+    background: transparent;
+}
+
+QLabel[role="cardtitle"] {
+    font-weight: 700;
+    color: {{text}};
+}
+
+QLabel[role="caption"][tone="success"] {
+    color: {{success}};
+}
+
+QPushButton[variant="ghost"][tone="danger"] {
+    color: {{danger}};
+}
