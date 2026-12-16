@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 if QT_AVAILABLE:
     from PyQt6.QtCore import (
         QEasingCurve,
+        QEvent,
         QPoint,
         QPropertyAnimation,
         QRectF,
@@ -57,6 +58,8 @@ if QT_AVAILABLE:
         QFrame,
         QHBoxLayout,
         QLabel,
+        QKeySequenceEdit,
+        QMessageBox,
         QPushButton,
         QScrollArea,
         QSizePolicy,
@@ -333,6 +336,7 @@ class DockedWindow(QWidget):
     requestContextMenu = pyqtSignal(object)      # QPoint (global)
 
     MIN_W, MAX_W, DEFAULT_W = 320, 720, 400
+    MIN_H, MAX_H, DEFAULT_H = 320, 900, 680
     EDGE_GAP = 12      # distance from the screen edge (px)
     GRIP = 8           # resize hot zone width (px)
     COMPACT_BELOW = 380
@@ -343,13 +347,23 @@ class DockedWindow(QWidget):
         self._settings = settings or QSettings(SETTINGS_ORG, SETTINGS_APP)
         self._side = str(self._settings.value("dock/side", "right") or "right")
         self._side = self._side if self._side in ("left", "right") else "right"
+        self._corner = str(self._settings.value("dock/corner", f"top-{self._side}") or f"top-{self._side}")
+        if self._corner not in ("top-left", "top-right", "bottom-left", "bottom-right"):
+            self._corner = f"top-{self._side}"
         try:
             self._width = int(self._settings.value("dock/width", self.DEFAULT_W))
         except (TypeError, ValueError):
             self._width = self.DEFAULT_W
         self._width = max(self.MIN_W, min(self.MAX_W, self._width))
+        try:
+            self._height = int(self._settings.value("dock/height", self.DEFAULT_H))
+        except (TypeError, ValueError):
+            self._height = self.DEFAULT_H
+        self._height = max(self.MIN_H, min(self.MAX_H, self._height))
         self._resizing = False
-        self._resize_origin = (0, 0)
+        self._resize_origin = (0, 0, 0, 0)
+        self._resize_width = False
+        self._resize_height = False
         self._backdrop_tried = False
         self._margin = SHADOW + 4
 
@@ -371,6 +385,8 @@ class DockedWindow(QWidget):
         self.panel.setMouseTracking(True)
         outer.addWidget(self.panel)
         self._build()
+        for child in self.findChildren(QWidget):
+            child.installEventFilter(self)
 
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self.requestSettings.emit,
                   context=Qt.ShortcutContext.WindowShortcut)
@@ -463,7 +479,18 @@ class DockedWindow(QWidget):
 
     def set_side(self, side: str) -> None:
         self._side = "left" if side == "left" else "right"
+        self._corner = ("top-" if self._corner.startswith("top") else "bottom-") + self._side
         self._settings.setValue("dock/side", self._side)
+        self._settings.setValue("dock/corner", self._corner)
+        self.reanchor()
+
+    def set_corner(self, corner: str) -> None:
+        if corner not in ("top-left", "top-right", "bottom-left", "bottom-right"):
+            return
+        self._corner = corner
+        self._side = "left" if corner.endswith("left") else "right"
+        self._settings.setValue("dock/side", self._side)
+        self._settings.setValue("dock/corner", corner)
         self.reanchor()
 
     def set_listening(self, listening: bool) -> None:
@@ -500,9 +527,10 @@ class DockedWindow(QWidget):
         m = self.panel.shadow_margin
         gap = max(0, self.EDGE_GAP - m)            # shadow margin already spaces it out
         w = self._width + 2 * m
-        h = area.height() - 2 * gap
+        h = min(self._height, area.height() - 2 * gap)
         x = area.left() + gap if self._side == "left" else area.right() - w - gap + 1
-        self.setGeometry(x, area.top() + gap, w, h)
+        y = area.top() + gap if self._corner.startswith("top") else area.bottom() - h - gap + 1
+        self.setGeometry(x, y, w, h)
         self._update_responsive()
 
     # ------------------------------------------------------------------ responsive layout
@@ -518,11 +546,20 @@ class DockedWindow(QWidget):
         edge = g.left() if self._side == "right" else g.right()
         return abs(x - edge) <= self.GRIP
 
+    def _on_height_grip(self, y: float) -> bool:
+        g = self.panel.glass_rect()
+        edge = g.bottom() if self._corner.startswith("top") else g.top()
+        return abs(y - edge) <= self.GRIP
+
     @guarded
     def mousePressEvent(self, event: Any) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton and self._on_grip(event.position().x()):
+        if event.button() == Qt.MouseButton.LeftButton and (
+                self._on_grip(event.position().x()) or self._on_height_grip(event.position().y())):
             self._resizing = True
-            self._resize_origin = (int(event.globalPosition().x()), self._width)
+            self._resize_width = self._on_grip(event.position().x())
+            self._resize_height = self._on_height_grip(event.position().y())
+            self._resize_origin = (int(event.globalPosition().x()), self._width,
+                                   int(event.globalPosition().y()), self._height)
             event.accept()
             return
         super().mousePressEvent(event)
@@ -530,15 +567,29 @@ class DockedWindow(QWidget):
     @guarded
     def mouseMoveEvent(self, event: Any) -> None:  # noqa: N802
         if self._resizing:
-            dx = int(event.globalPosition().x()) - self._resize_origin[0]
-            if self._side == "right":
-                dx = -dx                               # dragging the left edge leftwards grows it
-            self._width = max(self.MIN_W, min(self.MAX_W, self._resize_origin[1] + dx))
+            if self._resize_width:
+                dx = int(event.globalPosition().x()) - self._resize_origin[0]
+                if self._side == "right":
+                    dx = -dx                           # dragging the inner edge left grows it
+                self._width = max(self.MIN_W, min(self.MAX_W, self._resize_origin[1] + dx))
+            if self._resize_height:
+                dy = int(event.globalPosition().y()) - self._resize_origin[2]
+                if self._corner.startswith("bottom"):
+                    dy = -dy
+                self._height = max(self.MIN_H, min(self.MAX_H, self._resize_origin[3] + dy))
             self.reanchor()
             event.accept()
             return
-        grip = self._on_grip(event.position().x())
-        self.setCursor(Qt.CursorShape.SizeHorCursor if grip else Qt.CursorShape.ArrowCursor)
+        grip = self._on_grip(event.position().x()) or self._on_height_grip(event.position().y())
+        if self._on_grip(event.position().x()) and self._on_height_grip(event.position().y()):
+            cursor = Qt.CursorShape.SizeFDiagCursor
+        elif self._on_grip(event.position().x()):
+            cursor = Qt.CursorShape.SizeHorCursor
+        elif self._on_height_grip(event.position().y()):
+            cursor = Qt.CursorShape.SizeVerCursor
+        else:
+            cursor = Qt.CursorShape.ArrowCursor
+        self.setCursor(cursor)
         super().mouseMoveEvent(event)
 
     @guarded
@@ -546,9 +597,26 @@ class DockedWindow(QWidget):
         if self._resizing:
             self._resizing = False
             self._settings.setValue("dock/width", self._width)
+            self._settings.setValue("dock/height", self._height)
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+    @guarded
+    def mouseDoubleClickEvent(self, event: Any) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.requestHide.emit()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    @guarded
+    def eventFilter(self, watched: Any, event: Any) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton:
+            self.requestHide.emit()
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
 
     @guarded
     def contextMenuEvent(self, event: Any) -> None:  # noqa: N802
@@ -742,6 +810,37 @@ class SettingsDialog(QDialog):
         lang_row.addWidget(self.language)
         lay.addLayout(lang_row)
 
+        lay.addWidget(_set_role(QLabel("SHORTCUTS"), "heading"))
+        ptt_row = QHBoxLayout()
+        ptt_row.addWidget(QLabel("Hold to talk"))
+        ptt_row.addStretch(1)
+        self.push_to_talk = QKeySequenceEdit(
+            QKeySequence(str(values.get("push_to_talk_qt") or "Ctrl+Alt+Space")), self.panel)
+        self.push_to_talk.setMaximumSequenceLength(1)
+        self.push_to_talk.setAccessibleName("Hold to talk shortcut")
+        ptt_row.addWidget(self.push_to_talk)
+        lay.addLayout(ptt_row)
+
+        listen_row = QHBoxLayout()
+        listen_row.addWidget(QLabel("Start / stop listening"))
+        listen_row.addStretch(1)
+        self.toggle_listen = QKeySequenceEdit(
+            QKeySequence(str(values.get("toggle_listen_qt") or "Ctrl+Alt+L")), self.panel)
+        self.toggle_listen.setMaximumSequenceLength(1)
+        self.toggle_listen.setAccessibleName("Start or stop listening shortcut")
+        listen_row.addWidget(self.toggle_listen)
+        lay.addLayout(listen_row)
+
+        hide_row = QHBoxLayout()
+        hide_row.addWidget(QLabel("Hide / show Ecoa"))
+        hide_row.addStretch(1)
+        self.toggle_visibility = QKeySequenceEdit(
+            QKeySequence(str(values.get("toggle_visibility_qt") or "Ctrl+Alt+H")), self.panel)
+        self.toggle_visibility.setMaximumSequenceLength(1)
+        self.toggle_visibility.setAccessibleName("Hide or show Ecoa shortcut")
+        hide_row.addWidget(self.toggle_visibility)
+        lay.addLayout(hide_row)
+
         # --- Footer -------------------------------------------------------------
         foot = QHBoxLayout()
         foot.setSpacing(8)
@@ -782,7 +881,35 @@ class SettingsDialog(QDialog):
             "theme": theme,
             # Dark / Light ship with the signature cyan; Custom = dark glass + picked accent.
             "accent": self._accent if theme == "custom" else DEFAULT_ACCENT,
+            "push_to_talk": self._pynput_combo(self.push_to_talk.keySequence(),
+                                                 str(self._orig.get("push_to_talk") or "<ctrl>+<alt>+<space>")),
+            "toggle_listen": self._pynput_combo(self.toggle_listen.keySequence(),
+                                                 str(self._orig.get("toggle_listen") or "<ctrl>+<alt>+l")),
+            "toggle_visibility": self._pynput_combo(self.toggle_visibility.keySequence(),
+                                                     str(self._orig.get("toggle_visibility") or "<ctrl>+<alt>+h")),
         }
+
+    @staticmethod
+    def _pynput_combo(sequence: QKeySequence, fallback: str) -> str:
+        text = sequence.toString(QKeySequence.SequenceFormat.PortableText)
+        if not text or "," in text:
+            return fallback
+        parts = [part.strip().lower() for part in text.split("+") if part.strip()]
+        if len(parts) < 2:
+            return fallback
+        modifiers = {"ctrl": "<ctrl>", "alt": "<alt>", "shift": "<shift>",
+                     "meta": "<cmd>", "win": "<cmd>"}
+        keys = {"space": "<space>", "enter": "<enter>", "return": "<enter>",
+                "esc": "<esc>", "escape": "<esc>", "tab": "<tab>",
+                "backspace": "<backspace>", "delete": "<delete>",
+                "up": "<up>", "down": "<down>", "left": "<left>", "right": "<right>"}
+        converted = [modifiers.get(part) for part in parts[:-1]]
+        key = parts[-1]
+        converted.append(keys.get(key, f"<{key}>" if key.startswith("f") and key[1:].isdigit()
+                                else key if len(key) == 1 else None))
+        if any(part is None for part in converted) or len(set(converted)) != len(converted):
+            return fallback
+        return "+".join(converted)
 
     def _preview_values(self) -> dict[str, Any]:
         v = self.values()
@@ -838,7 +965,13 @@ class SettingsDialog(QDialog):
 
     @guarded
     def _save(self) -> None:
-        self.saved.emit(self.values())
+        values = self.values()
+        shortcuts = [values[k] for k in ("push_to_talk", "toggle_listen", "toggle_visibility")]
+        if len(set(shortcuts)) != len(shortcuts):
+            QMessageBox.warning(self, "Shortcut conflict",
+                                "Choose a different shortcut for each action.")
+            return
+        self.saved.emit(values)
         self.accept()
 
     @guarded

@@ -263,6 +263,9 @@ class TextTyper:
         self._init_failed = False
         self._last_text: str | None = None
         self._last_time = 0.0
+        self._live_utterance: int | None = None
+        self._live_text = ""
+        self._live_prefix = ""
         self._thread = threading.Thread(target=self._run, name="TextTyper", daemon=True)
         self._thread.start()
 
@@ -271,6 +274,14 @@ class TextTyper:
         """Queue `text` for injection. Never blocks."""
         if text and text.strip():
             self._q.put(text)
+
+    def update_partial(self, utterance_id: int, text: str) -> None:
+        """Incrementally update the provisional text for the focused typing target."""
+        self._q.put(("partial", int(utterance_id), str(text or "")))
+
+    def finalize_partial(self, utterance_id: int, text: str) -> None:
+        """Replace a provisional utterance with its final transcript exactly once."""
+        self._q.put(("final", int(utterance_id), str(text or "")))
 
     def stop(self) -> None:
         """Finish pending text and stop the worker (waits up to 2 s)."""
@@ -289,7 +300,12 @@ class TextTyper:
             if item is _SENTINEL:
                 return
             try:
-                self._inject(str(item))
+                if isinstance(item, tuple) and len(item) == 3 and item[0] == "partial":
+                    self._update_partial(item[1], item[2])
+                elif isinstance(item, tuple) and len(item) == 3 and item[0] == "final":
+                    self._finalize_partial(item[1], item[2])
+                else:
+                    self._inject(str(item))
             except Exception as exc:  # never let the worker die
                 log.exception("text injection failed")
                 self._report(f"Typing failed: {exc}")
@@ -328,6 +344,51 @@ class TextTyper:
             self._type(out)
         self._last_text = out
         self._last_time = time.monotonic()
+
+    def _update_partial(self, utterance_id: int, text: str) -> None:
+        if not self._ensure_backend():
+            return
+        if self._live_utterance != utterance_id:
+            self._live_utterance = utterance_id
+            spaced = smart_spacing(text, self._last_text, time.monotonic() - self._last_time)
+            self._live_prefix = spaced[:-len(text)] if text and spaced.endswith(text) else ""
+            self._live_text = ""
+        desired = self._live_prefix + text
+        if not self._replace_live_text(desired):
+            self._live_utterance = None
+            self._live_text = ""
+            self._live_prefix = ""
+            return
+        self._live_text = desired
+
+    def _finalize_partial(self, utterance_id: int, text: str) -> None:
+        if self._live_utterance != utterance_id:
+            self._inject(text)
+            return
+        desired = self._live_prefix + text
+        if self._replace_live_text(desired):
+            self._last_text = desired
+            self._last_time = time.monotonic()
+        self._live_utterance = None
+        self._live_text = ""
+        self._live_prefix = ""
+
+    def _replace_live_text(self, desired: str) -> bool:
+        """Replace only the changed suffix, keeping partial updates responsive."""
+        if not self._ensure_backend():
+            return False
+        self._release_modifiers()
+        common = 0
+        limit = min(len(self._live_text), len(desired))
+        while common < limit and self._live_text[common] == desired[common]:
+            common += 1
+        for _ in range(len(self._live_text) - common):
+            self._ctl.press(self._kb.Key.backspace)
+            self._ctl.release(self._kb.Key.backspace)
+        suffix = desired[common:]
+        if suffix:
+            self._type(suffix)
+        return True
 
     def _paste(self, text: str) -> bool:
         assert self._clipboard is not None
