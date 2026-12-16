@@ -1,5 +1,5 @@
 """
-Text post-processing for WhisperFlow transcripts.
+Text post-processing for Ecoa transcripts.
 
 Whisper output is good but not "ready to paste": it keeps hesitation sounds,
 sometimes loops on a word or phrase, re-transcribes the overlap carried between
@@ -31,7 +31,7 @@ intentional in dictation. Therefore:
 
 Comparisons are case-insensitive and ignore surrounding punctuation.
 
-Run ``py whisperflow/postprocess.py`` to execute the self-test.
+Run ``py ecoa/postprocess.py`` to execute the self-test.
 """
 from __future__ import annotations
 

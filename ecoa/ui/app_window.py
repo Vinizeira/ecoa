@@ -30,7 +30,7 @@ Threading: every public method must run on the GUI thread; ``main`` already
 connects its worker signals with queued connections. All entry points are
 guarded so an exception never reaches the Qt event loop.
 
-Demo: ``py -m whisperflow.ui.app_window`` fakes a full session with QTimers.
+Demo: ``py -m ecoa.ui.app_window`` fakes a full session with QTimers.
 """
 from __future__ import annotations
 
@@ -55,8 +55,8 @@ from .windows import (
 )
 
 if TYPE_CHECKING:
-    from whisperflow.config import UIConfig
-    from whisperflow.events import StatusEvent, TranscriptEvent
+    from ecoa.config import UIConfig
+    from ecoa.events import StatusEvent, TranscriptEvent
 
 log = logging.getLogger(__name__)
 
@@ -76,12 +76,12 @@ VIEWS = ("focus", "docked")
 
 #: AppState value -> (status-dot key, human label, default placeholder)
 _STATE_UI: dict[str, tuple[str, str, str]] = {
-    "loading": ("loading", "Loading model…", "Loading the speech model…"),
-    "ready": ("ready", "Paused", "Press play (or Ctrl+Alt+L) and start talking."),
-    "listening": ("listening", "Listening", "Listening… start talking."),
-    "speaking": ("speaking", "Hearing you", "Listening…"),
-    "processing": ("processing", "Transcribing…", "Transcribing…"),
-    "error": ("error", "Error", "Something went wrong."),
+    "loading": ("loading", "Carregando modelo…", "Carregando o modelo de voz…"),
+    "ready": ("ready", "Pausado", "Aperte play (ou Ctrl+Alt+L) e comece a falar."),
+    "listening": ("listening", "Ouvindo", "Ouvindo… pode falar."),
+    "speaking": ("speaking", "Escutando você", "Ouvindo…"),
+    "processing": ("processing", "Transcrevendo…", "Transcrevendo…"),
+    "error": ("error", "Erro", "Algo deu errado."),
 }
 
 

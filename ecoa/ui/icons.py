@@ -9,7 +9,7 @@ for a concrete hex colour right before rendering (IconButton does this for each
 hover / pressed / disabled state).
 
 The very same markup is written to ``assets/icons/<name>.svg`` (see
-``assets/README.md``); run ``py -m whisperflow.ui.icons --write`` to regenerate
+``assets/README.md``); run ``py -m ecoa.ui.icons --write`` to regenerate
 those files after editing this module.
 """
 from __future__ import annotations

@@ -1,12 +1,12 @@
 """
 Ecoa premium UI layer (PyQt6): glass Focus pill, docked Full view, Settings dialog.
 
-``PremiumUI`` is a drop-in replacement for ``whisperflow.gui.OverlayGUI`` (same
+``PremiumUI`` is a drop-in replacement for ``ecoa.gui.OverlayGUI`` (same
 signals and slots) plus ``requestSettings`` / ``set_view`` / ``toggle_view``.
 Importing this package works without PyQt6; constructing ``PremiumUI`` then
 raises a clear RuntimeError.
 
-``PremiumUI`` is resolved lazily (PEP 562) so ``py -m whisperflow.ui.<module>``
+``PremiumUI`` is resolved lazily (PEP 562) so ``py -m ecoa.ui.<module>``
 self-tests do not pre-import their own module through the package.
 """
 from __future__ import annotations
