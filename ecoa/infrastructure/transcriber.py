@@ -246,6 +246,8 @@ class Transcriber:
         self._auto_language: str | None = None
         #: utterance whose own audio decided _auto_language (its final skips detection)
         self._lang_utt: int | None = None
+        #: language of the last final, whose text is fed back as the next final's prompt
+        self._tail_lang: str | None = None
         #: vocabulary phrases / project name hinted to the model (set by the orchestrator)
         self.hint_terms: list[str] = []
 
@@ -612,6 +614,9 @@ class Transcriber:
                 kwargs["language"] = self._auto_language
             elif not seg.is_final and self._lang_utt != seg.utterance_id and audio_s >= LANG_DETECT_MIN_AUDIO_S:
                 kwargs["language"] = None
+        # A previous final in another language would bias this one towards it (the error feeds itself).
+        if seg.is_final and kwargs.get("language") and self._tail_lang not in (None, kwargs["language"]):
+            kwargs["initial_prompt"] = self._build_prompt(None)
 
         t0 = time.perf_counter()
         try:
@@ -621,9 +626,13 @@ class Transcriber:
                     chosen = choose_language(getattr(info, "all_language_probs", None),
                                              self.cfg.auto_languages, self._auto_language)
                     detected = getattr(info, "language", None)
-                    if chosen and chosen != detected:
+                    drop_tail = (seg.is_final and self._tail_lang is not None and chosen != self._tail_lang)
+                    if chosen and (chosen != detected or drop_tail):
                         logger.debug("language %s not allowed/likely; re-decoding as %s", detected, chosen)
-                        segments, info = self._run_locked(audio, dict(kwargs, language=chosen))
+                        redo = dict(kwargs, language=chosen)
+                        if drop_tail:
+                            redo["initial_prompt"] = self._build_prompt(None)
+                        segments, info = self._run_locked(audio, redo)
                     if chosen and (seg.is_final or self._auto_language is None
                                    or audio_s >= LANG_DETECT_MIN_AUDIO_S):
                         self._auto_language = chosen
@@ -643,6 +652,8 @@ class Transcriber:
         event.text = text
         event.language = (self._language if self._language_locked
                           else getattr(info, "language", None) or self._auto_language)
+        if seg.is_final and text:
+            self._tail_lang = event.language
         event.latency_ms = inference_s * 1000.0
         event.rtf = inference_s / audio_s if audio_s > 0 else 0.0
         logger.debug("utt=%d final=%s audio=%.2fs infer=%.0fms rtf=%.2f lang=%s text=%r",
