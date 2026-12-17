@@ -1380,6 +1380,7 @@ class ElidedLabel(QWidget):
         self._text = text
         self._px = px
         self._role = color_role
+        self._align = Qt.AlignmentFlag.AlignLeft
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(int(QFontMetricsF(ui_font(px)).height()) + 2)
         subscribe_weak(self._on_theme)
@@ -1391,6 +1392,10 @@ class ElidedLabel(QWidget):
 
     def text(self) -> str:
         return self._text
+
+    def setAlignment(self, align: "Qt.AlignmentFlag") -> None:  # noqa: N802 - QLabel-like API
+        self._align = align
+        self.update()
 
     def minimumSizeHint(self) -> "QSize":  # noqa: N802
         return QSize(0, self.height())
@@ -1408,7 +1413,7 @@ class ElidedLabel(QWidget):
         p.setFont(font)
         p.setPen(qcolor(current_theme().rgba(self._role)))
         elided = QFontMetricsF(font).elidedText(self._text, Qt.TextElideMode.ElideRight, self.width())
-        p.drawText(QRectF(self.rect()), enum_int(Qt.AlignmentFlag.AlignVCenter, Qt.AlignmentFlag.AlignLeft), elided)
+        p.drawText(QRectF(self.rect()), enum_int(Qt.AlignmentFlag.AlignVCenter, self._align), elided)
         p.end()
 
 
