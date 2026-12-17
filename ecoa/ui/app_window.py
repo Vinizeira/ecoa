@@ -518,8 +518,11 @@ class PremiumUI(QObject):
             self._show_view(self._view)
         else:
             self._island_linger.stop()
-            self._fade_out(self.pill)
             self._fade_out(self.dock)
+            if self._state in _ISLAND_DICTATING:
+                self._sync_island()             # never vanish while the mic is on: keep the pill
+            else:
+                self._fade_out(self.pill)
             if changed:
                 self._notify_hidden_once()
         if changed:
