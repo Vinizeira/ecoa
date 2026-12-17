@@ -128,7 +128,7 @@ ISLAND_LINGER_MS = 1800
 PREF_KEYS = ("model_size", "language", "opacity", "theme", "accent", "idle_unload_min",
              "native_backdrop", "push_to_talk", "toggle_listen", "toggle_mode", "toggle_visibility",
              "use_gpu", "mic_device", "auto_stop_silence_s", "remove_fillers", "vocabulary",
-             "window_title_hint", "ai_cleanup")
+             "window_title_hint", "ai_cleanup", "meeting_mode")
 
 
 def _state_key(state: Any) -> str:
@@ -248,6 +248,7 @@ class PremiumUI(QObject):
             "vocabulary": list(getattr(text, "vocabulary", []) or []),
             "window_title_hint": bool(getattr(text, "window_title_hint", False)),
             "ai_cleanup": bool(getattr(text, "ai_cleanup", False)),
+            "meeting_mode": bool(getattr(app.ui, "meeting_mode", False)) if getattr(app, "ui", None) is not None else False,
         }
 
     def _save_prefs(self) -> None:
@@ -325,6 +326,10 @@ class PremiumUI(QObject):
         self._act_listen.triggered.connect(lambda *_: self.requestToggleListen.emit())
         self._act_mode = self.menu.addAction("Alternar para digitação")
         self._act_mode.triggered.connect(lambda *_: self.requestToggleMode.emit())
+        self._act_meeting = self.menu.addAction("Modo reunião")
+        self._act_meeting.setCheckable(True)
+        self._act_meeting.setChecked(bool(self._prefs.get("meeting_mode", False)))
+        self._act_meeting.triggered.connect(self._toggle_meeting_mode)
         self.menu.addSeparator()
         group = QActionGroup(self.menu)
         group.setExclusive(True)
@@ -745,6 +750,14 @@ class PremiumUI(QObject):
         else:
             self._sync_island()
 
+    @guarded
+    def _toggle_meeting_mode(self, checked: bool) -> None:
+        self._prefs["meeting_mode"] = bool(checked)
+        self._save_prefs()
+        self.requestSettings.emit({k: self._prefs.get(k) for k in PREF_KEYS})
+        self.toast("Modo reunião ativado" if checked else "Modo reunião desativado",
+                   "success" if checked else "info", 1800)
+
     def _refresh_menu(self) -> None:
         self._act_visible.setText(("Ocultar o Ecoa" if self._visible else "Mostrar o Ecoa")
                                   + f"\t{format_combo(self._prefs['toggle_visibility'])}")
@@ -752,6 +765,8 @@ class PremiumUI(QObject):
                                  + f"\t{format_combo(self._prefs['toggle_listen'])}")
         self._act_listen.setEnabled(self._state != "loading")
         self._act_mode.setText("Alternar para overlay" if self._mode == "typing" else "Alternar para digitação")
+        self._act_meeting.setChecked(bool(self._prefs.get("meeting_mode", False)))
+        self._act_meeting.setText("Modo reunião\t" + ("Ativado" if self._prefs.get("meeting_mode", False) else "Desativado"))
         self._act_focus.setChecked(self._view == "focus")
         self._act_docked.setChecked(self._view == "docked")
         for anchor, act in self._anchor_actions.items():
