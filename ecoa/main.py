@@ -6,7 +6,7 @@ import logging
 import sys
 from logging.handlers import RotatingFileHandler
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import QApplication
 
@@ -151,6 +151,12 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def _purge_history(orch: Orchestrator, gui: object) -> None:
+    gone = orch.store.purge_expired()
+    if gone and hasattr(gui, "remove_history"):
+        gui.remove_history(gone)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv)
     _setup_logging(args.verbose)
@@ -219,11 +225,17 @@ def main(argv: list[str] | None = None) -> int:
     b.toast.connect(lambda m, lvl: gui.toast(m, lvl), queued)
     if hasattr(gui, "show_gpu_hint"):
         b.gpu_hint.connect(gui.show_gpu_hint, queued)
-    b.toggle_visibility.connect(lambda: gui.setVisible(not gui.isVisible()), queued)
+    b.toggle_visibility.connect(gui.toggle_visibility, queued)
 
     gui.requestToggleListen.connect(orch.toggle_listen)
     gui.requestToggleMode.connect(orch.toggle_mode)
     gui.requestCopyLast.connect(orch.copy_last)
+    orch.store.purge_expired()                    # uncopied entries expire after 15 min
+    purge_timer = QTimer(app)
+    purge_timer.timeout.connect(lambda: _purge_history(orch, gui))
+    purge_timer.start(60_000)
+    if hasattr(gui, "requestKeepEntry"):
+        gui.requestKeepEntry.connect(orch.store.keep)
     gui.requestQuit.connect(app.quit)
     app.aboutToQuit.connect(orch.shutdown)
 
