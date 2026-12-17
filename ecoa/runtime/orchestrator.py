@@ -16,6 +16,7 @@ from ..application.ports import SettingsWriter
 from ..application.process_transcript import ProcessTranscript
 from ..application.settings import AppConfig
 from ..domain import vocabulary
+from ..domain.corrections import CorrectionMatch, RepetitionCorrectionSuggester
 from ..domain.text_cleaner import TextCleaner
 from ..infrastructure import gpu_setup
 from ..infrastructure.ai_cleanup import AICleaner
@@ -52,6 +53,10 @@ class QtBridge(QObject):
     gpu_hint = pyqtSignal(str)           # "auto" | "cuda": friendly NVIDIA-acceleration card
     mode = pyqtSignal(str)
     toggle_visibility = pyqtSignal()
+    meeting_summary = pyqtSignal(object)
+    correction_candidate = pyqtSignal(object)
+    correction_applied = pyqtSignal(object)
+    correction_undone = pyqtSignal(object)
 
 
 class Orchestrator:
@@ -100,6 +105,9 @@ class Orchestrator:
         )
         self.speaker_tracker = SpeakerTracker()
         self.vocab = vocabulary.parse_entries(cfg.text.vocabulary)
+        self.correction_suggester = RepetitionCorrectionSuggester(
+            enabled=cfg.text.correction_suggestions
+        )
         self.transcriber = self._new_transcriber()
         self.cleaner = TextCleaner()
         self.cleaner.remove_fillers = bool(cfg.text.remove_fillers)
@@ -124,8 +132,11 @@ class Orchestrator:
         self._listening = False
         self._ptt_active = False
         self._last_final = ""                    # for overlap de-dup + prompt context
+        self._final_texts: list[tuple[int, str]] = []
+        self._final_context_lock = threading.RLock()
         self._last_final_text: str | None = None # for "copy last"
         self._last_final_at = 0.0                # its created_at (history key)
+        self._last_final_utterance_id: int | None = None
         self._partials_enabled = True            # disabled automatically under overload
         self._slow_streak = 0
         self._live_typing_utterances: set[int] = set()
@@ -175,6 +186,18 @@ class Orchestrator:
         """Clear persisted transcript history in response to the UI's Clear action."""
         self.store.clear_all()
         log.info("transcript history cleared")
+
+    def summarize_meeting(self, transcript: str) -> None:
+        """Summarize explicitly confirmed transcript text off the GUI thread."""
+        text = (transcript or "").strip()
+        if not text:
+            return
+        def work() -> None:
+            result = self.ai.summarize(text)
+            self.bridge.meeting_summary.emit(
+                (result or "", "" if result else f"Resumo indisponível ({self.ai.last_error or 'erro inesperado'}).")
+            )
+        threading.Thread(target=work, name="meeting-summary", daemon=True).start()
 
     # ================================================================ status helpers
     def _model_label(self) -> str:
@@ -432,6 +455,8 @@ class Orchestrator:
                 return False
             if not self.streamer.running:   # streamer reports failures via on_error
                 return False
+            with self._final_context_lock:
+                self.correction_suggester.reset()
             if self.cfg.ui.meeting_mode:
                 self.speaker_tracker.reset()
                 try:
@@ -589,9 +614,22 @@ class Orchestrator:
         """Words / cleanup / microphone-silence prefs (no model reload). True if any changed."""
         t, a = self.cfg.text, self.cfg.audio
         changed = False
+        for key, attr in (("writing_profile", "writing_profile"), ("active_template", "active_template")):
+            if key in prefs and prefs[key] is not None and str(prefs[key]) != getattr(t, attr):
+                setattr(t, attr, str(prefs[key]))
+                changed = True
+        if "personal_templates" in prefs and prefs["personal_templates"] is not None:
+            templates = [{"name": str(item["name"]).strip()[:60],
+                          "content": str(item["content"]).strip()[:2000]}
+                         for item in prefs["personal_templates"] if isinstance(item, dict)
+                         and str(item.get("name", "")).strip() and str(item.get("content", "")).strip()]
+            if templates != t.personal_templates:
+                t.personal_templates = templates
+                changed = True
         for key, obj, attr, conv in (("remove_fillers", t, "remove_fillers", bool),
                                      ("window_title_hint", t, "window_title_hint", bool),
                                      ("ai_cleanup", t, "ai_cleanup", bool),
+                                     ("correction_suggestions", t, "correction_suggestions", bool),
                                      ("auto_stop_silence_s", a, "auto_stop_silence_s", int)):
             if key in prefs and prefs[key] is not None and conv(prefs[key]) != getattr(obj, attr):
                 setattr(obj, attr, conv(prefs[key]))
@@ -606,7 +644,95 @@ class Orchestrator:
         self.vocab = vocabulary.parse_entries(t.vocabulary)
         self.transcript_processor = ProcessTranscript(self.cleaner, self.vocab)
         self.transcriber.hint_terms = vocabulary.prompt_terms(self.vocab)
+        with self._final_context_lock:
+            self.correction_suggester.enabled = bool(t.correction_suggestions)
+            if not self.correction_suggester.enabled:
+                self.correction_suggester.reset()
         return changed
+
+    @staticmethod
+    def _replace_span(text: str, start: int, end: int, replacement: str) -> str:
+        if start < 0 or end < start or end > len(text):
+            return text
+        return text[:start] + replacement + text[end:]
+
+    def apply_correction(self, match: CorrectionMatch) -> bool:
+        old_target = self._replace_span(
+            match.previous_text, match.previous_span_start, match.previous_span_end,
+            match.corrected_text,
+        )
+        residual = match.current_residual_text
+        speaker_tag = f"{match.speaker}: "
+        if residual.strip() and match.previous_text.startswith(speaker_tag) and not residual.startswith(speaker_tag):
+            residual = speaker_tag + residual
+        with self._final_context_lock:
+            if not self.store.replace_texts((
+                (match.previous_created_at, old_target),
+                (match.current_created_at, residual),
+            )):
+                self.bridge.toast.emit("Não foi possível atualizar a correção", "error")
+                return False
+            self._set_context_text(match.previous_utterance_id, old_target)
+            self._set_context_text(match.current_utterance_id, residual)
+            self._last_final_text = residual or old_target
+            self._last_final_at = (
+                match.current_created_at if residual else match.previous_created_at
+            )
+            self._last_final_utterance_id = (
+                match.current_utterance_id if residual else match.previous_utterance_id
+            )
+            self.correction_suggester.rebase(
+                utterance_id=match.previous_utterance_id,
+                created_at=match.previous_created_at,
+                text=old_target,
+                source=match.source,
+                speaker=match.speaker,
+                timestamp=match.timestamp,
+            )
+        self.bridge.correction_applied.emit(match)
+        return True
+
+    def undo_correction(self, match: CorrectionMatch) -> bool:
+        with self._final_context_lock:
+            if not self.store.replace_texts((
+                (match.previous_created_at, match.previous_text),
+                (match.current_created_at, match.current_text),
+            )):
+                self.bridge.toast.emit("Não foi possível desfazer a correção", "error")
+                return False
+            self._set_context_text(match.previous_utterance_id, match.previous_text)
+            self._set_context_text(match.current_utterance_id, match.current_text)
+            if self._last_final_utterance_id in (
+                match.previous_utterance_id, match.current_utterance_id
+            ):
+                self._last_final_text = match.current_text
+                self._last_final_at = match.current_created_at
+                self._last_final_utterance_id = match.current_utterance_id
+            if self.correction_suggester.latest_utterance_id == match.previous_utterance_id:
+                self.correction_suggester.rebase(
+                    utterance_id=match.current_utterance_id,
+                    created_at=match.current_created_at,
+                    text=match.current_text,
+                    source=match.source,
+                    speaker=match.speaker,
+                    timestamp=match.timestamp,
+                )
+        self.bridge.correction_undone.emit(match)
+        return True
+
+    def _set_context_text(self, utterance_id: int, text: str) -> None:
+        for i, (uid, _old) in enumerate(self._final_texts):
+            if uid == utterance_id:
+                self._final_texts[i] = (uid, text)
+                self._last_final = " ".join(t for _, t in self._final_texts if t)[-1000:]
+                return
+
+    def _remember_final(self, utterance_id: int, text: str) -> None:
+        with self._final_context_lock:
+            self._final_texts.append((utterance_id, text))
+            if len(self._final_texts) > 100:
+                del self._final_texts[:-100]
+            self._last_final = " ".join(t for _, t in self._final_texts if t)[-1000:]
 
     # ---- "Parar após silêncio"
     def _silence_watch(self) -> None:
@@ -720,6 +846,21 @@ class Orchestrator:
                 ev.speaker = "Você"
             ev.text = f"{ev.speaker}: {ev.text}"
 
+        correction_match = None
+        if seg.is_final and self.cfg.text.correction_suggestions and self.mode != "typing":
+            with self._final_context_lock:
+                correction_match = self.correction_suggester.observe(
+                    ev.text,
+                    utterance_id=ev.utterance_id,
+                    created_at=ev.created_at,
+                    source=seg.source,
+                    speaker=ev.speaker,
+                    timestamp=seg.started_at,
+                )
+        elif seg.is_final and self.mode == "typing":
+            with self._final_context_lock:
+                self.correction_suggester.reset()
+
         if seg.is_final:
             if self.mode == "typing" and not self.cfg.ui.meeting_mode:
                 self.typer.finalize_partial(seg.utterance_id, ev.text)
@@ -727,19 +868,24 @@ class Orchestrator:
         if not seg.is_final:
             return
 
-        self._last_final = (self._last_final + " " + ev.text).strip()[-1000:]
+        self._remember_final(ev.utterance_id, ev.text)
         self._last_final_text = ev.text
         self._last_final_at = ev.created_at
+        self._last_final_utterance_id = ev.utterance_id
         self._touch()
         try:
             self.store.add(ev, self.mode, keep=bool(self.cfg.ui.meeting_mode))
         except Exception:
             log.exception("could not save history")
+        if correction_match is not None:
+            self.bridge.correction_candidate.emit(correction_match)
         log.info("final (%.0f ms ttt, rtf %.2f): %s", ev.time_to_text_ms, ev.rtf, ev.text)
 
     def _ai_clean(self, text: str, language: str | None) -> str:
         """Claude cleanup of a final (text only). Any failure keeps the raw text + quiet toast."""
-        out = self.ai.clean(text, language)
+        template = next((str(item.get("content", "")) for item in self.cfg.text.personal_templates
+                         if item.get("name") == self.cfg.text.active_template), "")
+        out = self.ai.clean(text, language, profile=self.cfg.text.writing_profile, template=template)
         if out is None:
             now = time.monotonic()
             if now - self._ai_notice_at > 60:          # one notice per minute at most

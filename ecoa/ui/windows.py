@@ -564,7 +564,7 @@ class DockedWindow(QWidget):
         self.btn_listen.clicked.connect(lambda *_: self.requestToggleListen.emit())
         self.btn_copy.clicked.connect(lambda *_: self.requestCopy.emit())
         self.btn_focus.clicked.connect(lambda *_: self.requestFocusView.emit())
-        self.btn_more.clicked.connect(lambda *_: self.requestContextMenu.emit(
+        self.btn_more.clicked.connect(lambda *_: self.requestPositionMenu.emit(
             self.btn_more.mapToGlobal(QPoint(0, self.btn_more.height() + 4))))
         self.btn_settings.clicked.connect(lambda *_: self.requestSettings.emit())
         self.btn_close.clicked.connect(lambda *_: self.requestHide.emit())
