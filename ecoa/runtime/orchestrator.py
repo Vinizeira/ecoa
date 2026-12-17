@@ -19,10 +19,16 @@ from ..domain import vocabulary
 from ..domain.text_cleaner import TextCleaner
 from ..infrastructure import gpu_setup
 from ..infrastructure.ai_cleanup import AICleaner
-from ..infrastructure.audio import AudioStreamer, Segmenter, VoiceActivityDetector
+from ..infrastructure.audio import (
+    AudioStreamer,
+    LoopbackStreamer,
+    Segmenter,
+    VoiceActivityDetector,
+)
 from ..infrastructure.hotkeys import HotkeyManager, format_combo
 from ..infrastructure.paths import APP_DIR
 from ..infrastructure.storage import HistoryStore
+from ..infrastructure.speakers import SpeakerTracker
 from ..infrastructure.transcriber import Transcriber
 from ..infrastructure.typer import TextTyper
 from ..infrastructure.windows.window_title import foreground_project_hint
@@ -80,8 +86,19 @@ class Orchestrator:
         # --- components
         self.streamer = AudioStreamer(cfg.audio, on_level=self.bridge.level.emit,
                                       on_error=self._on_audio_error)
+        self.loopback = LoopbackStreamer(cfg.audio, on_error=self._on_audio_error)
         self.vad = VoiceActivityDetector(cfg.audio)
+        self.loopback_vad = VoiceActivityDetector(cfg.audio)
         self.segmenter = Segmenter(cfg.audio, self.streamer.frames, self.segment_q, self.vad)
+        self.loopback_segmenter = Segmenter(
+            cfg.audio,
+            self.loopback.frames,
+            self.segment_q,
+            self.loopback_vad,
+            source="loopback",
+            id_start=1_000_000,
+        )
+        self.speaker_tracker = SpeakerTracker()
         self.vocab = vocabulary.parse_entries(cfg.text.vocabulary)
         self.transcriber = self._new_transcriber()
         self.cleaner = TextCleaner()
@@ -121,6 +138,7 @@ class Orchestrator:
     # ================================================================ lifecycle
     def start(self) -> None:
         self.segmenter.start()        # idles on an empty frame queue until the mic opens
+        self.loopback_segmenter.start()
         self._infer_thread.start()
         threading.Thread(target=self._silence_watch, name="silence-watch", daemon=True).start()
         if self.lazy:
@@ -145,7 +163,8 @@ class Orchestrator:
         log.info("shutting down")
         self._stop.set()
         self._cancel_idle_timer()
-        for fn in (self.hotkeys.stop, self.streamer.stop, self.segmenter.stop,
+        for fn in (self.hotkeys.stop, self.streamer.stop, self.loopback.stop,
+                   self.segmenter.stop, self.loopback_segmenter.stop,
                    self.typer.stop, self.store.close):
             try:
                 fn()
@@ -408,6 +427,13 @@ class Orchestrator:
                 return False
             if not self.streamer.running:   # streamer reports failures via on_error
                 return False
+            if self.cfg.ui.meeting_mode:
+                self.speaker_tracker.reset()
+                try:
+                    self.loopback.start()
+                except Exception as exc:
+                    log.warning("could not start loopback capture: %s", exc)
+                    self.bridge.toast.emit(f"Não foi possível iniciar o áudio da reunião: {exc}", "warn")
             self._listening = True
             self._last_speech = time.monotonic()
             self._project_hint = None
@@ -426,7 +452,10 @@ class Orchestrator:
         # Let the last ~150 ms of buffered frames reach the segmenter, then close the
         # utterance as a final so nothing the user said is lost.
         self.streamer.stop()
+        self.loopback.stop()
         threading.Timer(0.15, self.segmenter.flush).start()
+        if self.cfg.ui.meeting_mode:
+            threading.Timer(0.15, self.loopback_segmenter.flush).start()
         self._touch()
         self._emit_status(AppState.READY, "Pronto", detail=self._hotkey_hint())
 
@@ -503,6 +532,8 @@ class Orchestrator:
         device_changed = device != c.model.device
         mic = prefs.get("mic_device", c.audio.device) or None
         mic_changed = mic != (c.audio.device or None)
+        meeting = bool(prefs.get("meeting_mode", c.ui.meeting_mode))
+        meeting_changed = meeting != c.ui.meeting_mode
         extra_changed = self._apply_text_prefs(prefs)
 
         for k, v in new_hotkeys.items():
@@ -511,8 +542,9 @@ class Orchestrator:
         c.ui.native_backdrop = backdrop
         c.model.device = device
         c.audio.device = mic
+        c.ui.meeting_mode = meeting
         if (new_hotkeys or model_changed or lang_changed or idle_changed or backdrop_changed
-                or device_changed or mic_changed or extra_changed):
+                or device_changed or mic_changed or meeting_changed or extra_changed):
             try:
                 self.config_writer.save(c)    # persist so the next launch uses the choice
             except OSError:
@@ -534,6 +566,16 @@ class Orchestrator:
                 self.streamer.start()
             except Exception as exc:
                 self._on_audio_error(f"Não foi possível abrir o microfone: {exc}")
+        if meeting_changed:
+            if meeting and self._listening:
+                self.speaker_tracker.reset()
+                try:
+                    self.loopback.start()
+                except Exception as exc:
+                    log.warning("could not start loopback capture: %s", exc)
+            elif not meeting:
+                self.loopback.stop()
+                threading.Timer(0.15, self.loopback_segmenter.flush).start()
         if (model_changed or device_changed) and (self._ready.is_set() or self._loading):
             self._start_load(replace=self._ready.is_set())
         # (unloaded + lazy: the new size simply loads next time it is needed)
@@ -637,6 +679,8 @@ class Orchestrator:
         prompt = self._last_final[-200:] if seg.is_final else None
         self._refresh_hints()
         ev: TranscriptEvent = self.transcriber.transcribe(seg, prompt=prompt)
+        ev.source = seg.source
+        ev.speaker = "Você" if seg.source == "mic" else "Participante"
         ev.time_to_text_ms = (time.monotonic() - seg.emitted_at) * 1000.0
         self._adapt_to_load(ev)
 
@@ -656,8 +700,23 @@ class Orchestrator:
                 self.bridge.transcript.emit(ev)
             return
 
+        if self.cfg.ui.meeting_mode:
+            if seg.source == "loopback":
+                if seg.is_final:
+                    try:
+                        speaker = self.speaker_tracker.label(seg.audio, seg.started_wall_at)
+                    except Exception:
+                        log.exception("speaker tracking failed")
+                        speaker = "Participante"
+                    ev.speaker = speaker or "Participante"
+                else:
+                    ev.speaker = "Participante"
+            else:
+                ev.speaker = "Você"
+            ev.text = f"{ev.speaker}: {ev.text}"
+
         if seg.is_final:
-            if self.mode == "typing":
+            if self.mode == "typing" and not self.cfg.ui.meeting_mode:
                 self.typer.finalize_partial(seg.utterance_id, ev.text)
         self.bridge.transcript.emit(ev)
         if not seg.is_final:

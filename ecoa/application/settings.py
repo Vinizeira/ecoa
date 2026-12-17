@@ -48,6 +48,7 @@ class UIConfig:
     font_size: int = 13
     start_mode: str = "overlay"
     native_backdrop: bool = False
+    meeting_mode: bool = False
 
 
 @dataclass

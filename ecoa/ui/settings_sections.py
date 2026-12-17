@@ -421,6 +421,12 @@ class MicrophonePage(QWidget):
         lay.addLayout(_row("Parar após silêncio", self.silence,
                            "Encerra o ditado contínuo sozinho depois de alguns segundos sem fala. "
                            "Não afeta o “segurar para falar”."))
+        from .settings_dialog import ToggleSwitch
+        self.meeting = ToggleSwitch(bool(values.get("meeting_mode", False)))
+        self.meeting.setAccessibleName("Modo reunião")
+        lay.addLayout(_row("Modo reunião", self.meeting,
+                           "Transcreve o microfone e o áudio do sistema. Os finais aparecem no "
+                           "overlay e no histórico, mas não são digitados em outros aplicativos."))
         lay.addStretch(1)
         self._timer = QTimer(self)
         self._timer.setInterval(40)
@@ -502,7 +508,8 @@ class MicrophonePage(QWidget):
 
     def values(self) -> dict[str, Any]:
         return {"mic_device": self.device.currentData(),
-                "auto_stop_silence_s": int(self.silence.currentData() or 0)}
+                "auto_stop_silence_s": int(self.silence.currentData() or 0),
+                "meeting_mode": bool(self.meeting.isChecked())}
 
 
 # =========================================================================== words page

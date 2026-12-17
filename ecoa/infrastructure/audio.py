@@ -47,6 +47,14 @@ try:  # provided by the ``webrtcvad-wheels`` package
 except Exception:  # noqa: BLE001
     webrtcvad = None  # type: ignore[assignment]
 
+try:  # optional Windows WASAPI loopback capture
+    import soundcard as sc  # type: ignore[import-not-found]
+except Exception as _exc:  # noqa: BLE001
+    sc = None  # type: ignore[assignment]
+    _SC_IMPORT_ERROR: Exception | None = _exc
+else:
+    _SC_IMPORT_ERROR = None
+
 
 def frame_samples(cfg: AudioConfig) -> int:
     """Number of samples in one VAD frame (e.g. 16 kHz * 30 ms = 480)."""
@@ -293,6 +301,128 @@ class AudioStreamer:
             log.exception("on_error callback raised")
 
 
+# =========================================================================== LoopbackStreamer
+class LoopbackStreamer:
+    """WASAPI loopback capture via ``soundcard`` with bounded, never-blocking queues."""
+
+    BACKOFF_S: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0, 8.0)
+
+    def __init__(self, cfg: AudioConfig, on_error: Callable[[str], None] | None = None) -> None:
+        self.cfg = cfg
+        self.on_error = on_error
+        self.frames: "queue.Queue[np.ndarray]" = queue.Queue(maxsize=max(1, cfg.max_queue_frames))
+        self.dropped_frames = 0
+        self.running = False
+        self._thread: threading.Thread | None = None
+        self._stop_evt = threading.Event()
+        self._recorder: Any = None
+        self._speaker_name = ""
+
+    def start(self) -> None:
+        if sc is None:
+            msg = "Captura de áudio do sistema indisponível (soundcard não instalado)."
+            log.error("%s Import error: %s", msg, _SC_IMPORT_ERROR)
+            self._report_error(msg)
+            return
+        if self.running:
+            return
+        self._stop_evt.clear()
+        self.running = True
+        self._thread = threading.Thread(target=self.run, name="LoopbackCapture", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self.running = False
+        self._stop_evt.set()
+        self._close_recorder()
+        thread, self._thread = self._thread, None
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+
+    def _close_recorder(self) -> None:
+        recorder, self._recorder = self._recorder, None
+        if recorder is not None:
+            try:
+                recorder.__exit__(None, None, None)
+            except Exception:
+                pass
+
+    def _open_recorder(self) -> Any:
+        assert sc is not None
+        speaker = sc.default_speaker()
+        name = getattr(speaker, "name", str(speaker))
+        microphone = sc.get_microphone(name, include_loopback=True)
+        recorder = microphone.recorder(
+            samplerate=self.cfg.sample_rate,
+            channels=1,
+            blocksize=frame_samples(self.cfg),
+        )
+        recorder.__enter__()
+        self._recorder = recorder
+        self._speaker_name = name
+        log.info("Loopback audio opened: default speaker=%r, %d Hz, block=%d",
+                 name, self.cfg.sample_rate, frame_samples(self.cfg))
+        return recorder
+
+    def run(self) -> None:
+        attempt = 0
+        while not self._stop_evt.is_set():
+            recorder = None
+            try:
+                recorder = self._open_recorder()
+                attempt = 0
+                while not self._stop_evt.is_set():
+                    try:
+                        speaker_name = getattr(sc.default_speaker(), "name", "")
+                    except Exception:
+                        speaker_name = self._speaker_name
+                    if speaker_name and speaker_name != self._speaker_name:
+                        log.info("Default speaker changed: %r -> %r", self._speaker_name, speaker_name)
+                        break
+                    data = recorder.record(numframes=frame_samples(self.cfg))
+                    if data is None:
+                        continue
+                    arr = np.asarray(data, dtype=np.float32)
+                    if arr.ndim == 2:
+                        arr = arr[:, 0]
+                    arr = arr.reshape(-1)
+                    if arr.size == 0:
+                        continue
+                    if arr.size != frame_samples(self.cfg):
+                        arr = arr[:frame_samples(self.cfg)]
+                    try:
+                        self.frames.put_nowait(arr.copy())
+                    except queue.Full:
+                        try:
+                            self.frames.get_nowait()
+                        except queue.Empty:
+                            pass
+                        self.dropped_frames += 1
+                        try:
+                            self.frames.put_nowait(arr.copy())
+                        except queue.Full:
+                            self.dropped_frames += 1
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Loopback capture failed: %s", exc)
+                self._report_error(f"Não foi possível abrir o áudio do sistema: {exc}")
+            finally:
+                self._close_recorder()
+            if self._stop_evt.is_set():
+                break
+            delay = self.BACKOFF_S[min(attempt, len(self.BACKOFF_S) - 1)]
+            attempt += 1
+            if self._stop_evt.wait(delay):
+                break
+        self.running = False
+
+    def _report_error(self, msg: str) -> None:
+        if self.on_error is not None:
+            try:
+                self.on_error(msg)
+            except Exception:
+                log.exception("loopback on_error callback raised")
+
+
 # =========================================================================== VAD
 class VoiceActivityDetector:
     """Per-frame speech classifier.
@@ -364,12 +494,15 @@ class Segmenter(threading.Thread):
     _KEEP_TRAILING_MS = 300      # trailing silence kept on finals (natural word endings)
 
     def __init__(self, cfg: AudioConfig, frames: queue.Queue, out: queue.Queue,
-                 vad: VoiceActivityDetector) -> None:
-        super().__init__(name="Segmenter", daemon=True)
+                 vad: VoiceActivityDetector, *, source: str = "mic",
+                 id_start: int = 0) -> None:
+        super().__init__(name=f"Segmenter-{source}", daemon=True)
         self.cfg = cfg
         self.frames = frames
         self.out = out
         self.vad = vad
+        self.source = source
+        self._next_id = id_start
         self.dropped_partials = 0
 
         fs = frame_samples(cfg)
@@ -386,7 +519,6 @@ class Segmenter(threading.Thread):
 
         self._stop_evt = threading.Event()
         self._flush_evt = threading.Event()
-        self._next_id = 0
         self._reset_utterance()
         self.state = self.SILENCE
 
@@ -501,6 +633,7 @@ class Segmenter(threading.Thread):
         self._voiced_frames = voiced_count
         # Speech actually began `samples` ago (pre-roll / overlap included).
         self._started_at = time.monotonic() - self._samples / self.cfg.sample_rate
+        self._started_wall_at = time.time() - self._samples / self.cfg.sample_rate
         self._pre_roll.clear()
         self._history.clear()
 
@@ -530,6 +663,8 @@ class Segmenter(threading.Thread):
             is_final=is_final,
             sample_rate=self.cfg.sample_rate,
             started_at=self._started_at,
+            source=self.source,
+            started_wall_at=getattr(self, "_started_wall_at", time.time()),
         )
         if not is_final:
             self._partials_sent = True

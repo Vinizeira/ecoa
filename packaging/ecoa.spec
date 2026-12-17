@@ -60,7 +60,9 @@ hiddenimports = [
     "webrtcvad", "_webrtcvad",
     "pynput.keyboard._win32", "pynput.mouse._win32",
     "pyperclip",
+    "soundcard",
 ]
+hiddenimports += collect_submodules("soundcard")
 hiddenimports += collect_submodules("ecoa")              # lazily imported (ecoa.ui, ...)
 hiddenimports += collect_submodules("sherpa_onnx")       # Parakeet / Nemotron / SenseVoice backend
 hiddenimports += ["anthropic"]                           # "Limpeza com IA" (imported lazily)
