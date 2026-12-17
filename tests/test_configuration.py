@@ -30,6 +30,29 @@ def test_meeting_mode_setting_is_persisted_off_by_default(tmp_path) -> None:
     assert loaded.ui.meeting_mode is True
 
 
+def test_writing_profile_and_personal_templates_persist_locally(tmp_path) -> None:
+    store = ConfigStore(tmp_path)
+    config = store.load()
+    config.text.writing_profile = "professional"
+    config.text.personal_templates = [{"name": "Email", "content": "Use a clear subject and greeting."}]
+    config.text.active_template = "Email"
+    store.save(config)
+
+    loaded = store.load()
+    assert loaded.text.writing_profile == "professional"
+    assert loaded.text.personal_templates == config.text.personal_templates
+    assert loaded.text.active_template == "Email"
+
+
+def test_new_writing_settings_default_to_existing_cleanup_behavior() -> None:
+    from ecoa.application.settings import TextConfig
+
+    config = TextConfig()
+    assert config.writing_profile == "standard"
+    assert config.personal_templates == []
+    assert config.active_template == ""
+
+
 def test_environment_values_override_json_and_legacy_names_are_fallbacks(
     tmp_path, monkeypatch
 ) -> None:

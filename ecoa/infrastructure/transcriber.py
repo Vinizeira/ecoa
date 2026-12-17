@@ -647,6 +647,9 @@ class Transcriber:
         inference_s = time.perf_counter() - t0
 
         text = self._filter_segments(segments, rms)
+        # faster-whisper exposes segment-level decoding diagnostics. Flag a final for
+        # human review when retained speech has weak log probability; do not alter text.
+        event.uncertain = bool(seg.is_final and self._has_uncertain_segments(segments))
         self._maybe_lock_language(seg, info, audio_s)
 
         event.text = text
@@ -709,6 +712,15 @@ class Transcriber:
                 initial_prompt=self._build_prompt(None),
             )
         return opts
+
+    @staticmethod
+    def _has_uncertain_segments(segments: list[Any]) -> bool:
+        """Whether any decoded words have weak acoustic likelihood."""
+        return any(
+            (getattr(s, "text", "") or "").strip()
+            and float(getattr(s, "avg_logprob", 0.0) or 0.0) < -1.0
+            for s in segments
+        )
 
     @staticmethod
     def _filter_segments(segments: list[Any], rms: float) -> str:

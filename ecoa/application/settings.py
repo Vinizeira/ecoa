@@ -64,10 +64,14 @@ class HotkeyConfig:
 class TextConfig:
     remove_fillers: bool = True
     vocabulary: list[dict] = field(default_factory=list)
+    correction_suggestions: bool = False
     window_title_hint: bool = False
     ai_cleanup: bool = False
     ai_model: str = "claude-haiku-5-5"
     ai_timeout_s: float = 6.0
+    writing_profile: str = "standard"
+    personal_templates: list[dict] = field(default_factory=list)
+    active_template: str = ""
 
 
 @dataclass
