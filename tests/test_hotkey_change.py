@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -69,6 +70,7 @@ def press(m, combo, release=True):
     if release:
         for k in keys:
             m._on_release(k)
+    m.wait_idle()
 
 
 def record(field, key, mods=CTRL | ALT):
@@ -137,6 +139,7 @@ def test_reload_while_push_to_talk_is_held_releases_it(manager):
     press(manager, "<ctrl>+<alt>+<space>", release=False)
     manager.cfg.push_to_talk = "<ctrl>+<alt>+p"
     manager.reload()
+    manager.wait_idle()
     assert manager.fired == ["ptt_press", "ptt_release"]
     manager.fired.clear()
     press(manager, "<ctrl>+<alt>+p")
@@ -156,7 +159,25 @@ def test_paused_listener_ignores_keys_while_recording(manager):
 def test_pausing_while_push_to_talk_is_held_releases_it(manager):
     press(manager, "<ctrl>+<alt>+<space>", release=False)
     manager.pause(True)
+    manager.wait_idle()
     assert manager.fired == ["ptt_press", "ptt_release"]
+
+
+def test_slow_action_does_not_block_the_keyboard_hook(manager):
+    # Windows drops keys (and finally the hook) when a hook callback is slow: opening the
+    # mic must not run on the pynput thread.
+    gate = threading.Event()
+    manager.on("toggle_listen", gate.wait)
+    keys = [manager._canonical(k) for k in kb.HotKey.parse("<ctrl>+<alt>+l")]
+    started = time.monotonic()
+    for k in keys:
+        manager._on_press(k)
+    for k in keys:
+        manager._on_release(k)
+    assert time.monotonic() - started < 0.5
+    gate.set()
+    manager.wait_idle()
+    assert manager.fired == ["toggle_listen"]
 
 
 # ---------------------------------------------------------------- orchestrator
