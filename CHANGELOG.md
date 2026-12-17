@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.10 - 2026-12-17
+
+### Fixed
+- **Language:** Portuguese dictation no longer comes out in Spanish after one sentence is
+  misdetected. The previous sentence is no longer used as a hint when it is in a different
+  language from the current one. This applies with the language locked and with automatic
+  detection.
+
 ## 0.1.9 - 2026-12-16
 
 ### Added
