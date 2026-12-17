@@ -1,9 +1,9 @@
 ; Ecoa - Inno Setup 6 script.   Build: ISCC packaging\ecoa.iss   (or packaging\build.ps1)
 ; Input : dist\Ecoa\            (PyInstaller onedir output)
-; Output: dist\installer\Ecoa-Setup-0.1.10.exe
+; Output: dist\installer\Ecoa-Setup-0.1.11.exe
 
 #define AppName      "Ecoa"
-#define AppVersion   "0.1.10"
+#define AppVersion   "0.1.11"
 #define AppPublisher "Vinizeira"
 #define AppURL       "https://github.com/Vinizeira/ecoa"
 #define AppExe       "Ecoa.exe"
