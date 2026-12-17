@@ -26,7 +26,9 @@ from ecoa.ui.windows import (  # noqa: E402
     ISLAND_MAX_W,
     ISLAND_MIN_W,
     FocusPill,
+    SHADOW,
     island_origin,
+    island_position_origin,
 )
 
 
@@ -80,8 +82,41 @@ def test_island_shows_while_dictating_then_hides(app, ini, monkeypatch):
         assert ui.pill.hint.isVisibleTo(ui.pill)     # next dictation starts clean
 
         ui.hide()
+        assert _hidden(ui)
+        _state(ui, "loading")
+        assert not ui.pill.isVisible()              # hidden: loading alone never brings it back
         _state(ui, "listening")
-        assert not ui.pill.isVisible()              # "Ocultar o Ecoa" keeps the island off
+        assert ui.pill.isVisible()                  # ...but a hotkey that opens the mic must show it
+        assert not ui.isVisible()
+        ui.hide()
+        QtTest.QTest.qWait(300)
+        assert ui.pill.isVisible()                  # hiding while the mic is on keeps the pill up
+        _state(ui, "ready")
+        assert _hidden(ui)                          # and it goes away with the dictation
+    finally:
+        ui.pill.deleteLater()
+        ui.dock.deleteLater()
+        app.processEvents()
+
+
+def test_visibility_hotkey_restores_timed_out_pill(app, ini, monkeypatch):
+    monkeypatch.setattr(app_window, "ISLAND_LINGER_MS", 60)
+    ui = app_window.PremiumUI(SimpleNamespace(opacity=0.92, font_family="Segoe UI", start_mode="overlay"))
+    try:
+        ui.set_view("focus")
+        _state(ui, "ready")
+        ui.show()
+        assert _hidden(ui)
+        assert ui.isVisible()
+
+        ui.toggle_visibility()
+        assert ui.isVisible()
+        assert ui.pill.isVisible()
+
+        ui.setVisible(False)
+        ui.toggle_visibility()
+        assert ui.isVisible()
+        assert ui.pill.isVisible()
     finally:
         ui.pill.deleteLater()
         ui.dock.deleteLater()
@@ -112,6 +147,82 @@ def test_island_width_persists_clamped_and_stays_top_centre(app, ini):
         assert ini().value("island/width") is None
     finally:
         again.deleteLater()
+        app.processEvents()
+
+
+def test_island_position_persists_and_uses_vertical_layout_on_sides(app, ini):
+    pill = FocusPill(ini())
+    area = QtGui.QGuiApplication.primaryScreen().availableGeometry()
+    try:
+        pill.set_position("bottom")
+        expected = island_position_origin(area, pill.width(), pill.height(), "bottom")
+        assert pill.pos() == expected
+        assert not pill._vertical
+
+        pill.set_position("left")
+        assert pill._vertical
+        assert pill.width() == FocusPill.VERTICAL_WIDTH
+        assert pill.pos() == island_position_origin(area, pill.width(), pill.height(), "left")
+        assert ini().value("island/position") == "left"
+        assert not pill.hint.isHidden()
+        assert pill.btn_listen.parentWidget() is pill._actions_row
+        assert pill.btn_dock.parentWidget() is pill._actions_row
+        assert pill.btn_hide.parentWidget() is pill._actions_row
+
+        pill.set_position("right")
+        assert pill.pos() == island_position_origin(area, pill.width(), pill.height(), "right")
+        again = FocusPill(ini())
+        try:
+            assert again._position == "right"
+            assert again._vertical
+            again.set_position("bottom")
+            assert not again._vertical
+            assert again.width() == again.glass_width + 2 * SHADOW
+            assert again.height() == again.PEEK + again.HEIGHT + 2 * SHADOW + 2
+        finally:
+            again.deleteLater()
+    finally:
+        pill.deleteLater()
+        app.processEvents()
+
+
+def test_settings_position_previews_reverts_and_saves(app, ini):
+    ui = app_window.PremiumUI(SimpleNamespace(opacity=0.92, font_family="Segoe UI", start_mode="overlay"))
+    dialog = app_window.SettingsDialog(ui.preferences, has_gpu=False)
+    dialog.previewChanged.connect(ui._on_preview)
+    try:
+        dialog.island_position.setCurrentIndex(dialog.island_position.findData("left"))
+        assert ui.pill._position == "left"
+        dialog.reject()
+        assert ui.pill._position == "top"
+        assert ini().value("island/position") is None
+
+        ui._on_settings_saved({"island_position": "right"})
+        assert ui.pill._position == "right"
+        assert ini().value("island/position") == "right"
+    finally:
+        dialog.deleteLater()
+        ui.pill.deleteLater()
+        ui.dock.deleteLater()
+        app.processEvents()
+
+
+def test_island_does_not_hide_while_mouse_is_held_over_it(app, ini, monkeypatch):
+    monkeypatch.setattr(app_window, "ISLAND_LINGER_MS", 60)
+    ui = app_window.PremiumUI(SimpleNamespace(opacity=0.92, font_family="Segoe UI", start_mode="overlay"))
+    try:
+        monkeypatch.setattr(ui, "_mouse_held_over_pill", lambda: True)
+        ui.set_view("focus")
+        _state(ui, "ready")
+        ui.show()
+        QtTest.QTest.qWait(180)
+        assert ui.pill.isVisible()
+
+        monkeypatch.setattr(ui, "_mouse_held_over_pill", lambda: False)
+        assert _hidden(ui)
+    finally:
+        ui.pill.deleteLater()
+        ui.dock.deleteLater()
         app.processEvents()
 
 

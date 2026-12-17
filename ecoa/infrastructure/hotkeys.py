@@ -15,9 +15,10 @@ Behaviour
   not re-fire it.
 * Toggles fire when the combo is completed (the last missing key goes down),
   at most once per hold and at most once per 300 ms (debounce).
-* Callbacks run on the pynput thread: they must be quick (emit a Qt signal,
-  set a flag). Exceptions are caught and logged, never raised into pynput,
-  which would otherwise stop the listener silently.
+* Callbacks run on one dispatch thread, in order, never on the pynput hook
+  thread: Windows drops key events, and after repeated timeouts silently removes
+  the hook, when a low-level hook callback is slow (opening the mic is).
+  Exceptions are caught and logged, so the dispatch thread never dies.
 
 Platform notes
 --------------
@@ -34,6 +35,7 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import sys
 import threading
 import time
@@ -71,6 +73,8 @@ class HotkeyManager:
         self._toggle_keys: dict[str, frozenset[Any]] = {}
         self._toggle_armed: dict[str, bool] = {}   # False while a fired combo is still held
         self._last_fire: dict[str, float] = {}
+        self._actions: queue.Queue[str | None] = queue.Queue()
+        self._dispatcher: threading.Thread | None = None
 
     # ------------------------------------------------------------------ API
     def on(self, action: str, callback: Callable[[], None]) -> None:
@@ -98,6 +102,9 @@ class HotkeyManager:
         self._listener = _kb.Listener(on_press=self._on_press, on_release=self._on_release)
         self._listener.daemon = True
         self._apply_config()
+        if self._dispatcher is None:
+            self._dispatcher = threading.Thread(target=self._dispatch, name="hotkey-actions", daemon=True)
+            self._dispatcher.start()
         self._listener.start()
         log.info("hotkeys active: ptt=%s %s", self.cfg.push_to_talk,
                  {a: getattr(self.cfg, a) for a in self._toggle_keys})
@@ -160,6 +167,14 @@ class HotkeyManager:
             self._pressed.clear()
         if fire_release:
             self._fire("ptt_release")
+        dispatcher, self._dispatcher = self._dispatcher, None
+        if dispatcher is not None:
+            self._actions.put(None)
+            dispatcher.join(timeout=2)
+
+    def wait_idle(self) -> None:
+        """Block until every queued action has run (tests, shutdown ordering)."""
+        self._actions.join()
 
     # ------------------------------------------------------------------ parsing
     def _parse(self, combo: str | None, name: str) -> frozenset[Any]:
@@ -228,7 +243,24 @@ class HotkeyManager:
             log.exception("hotkey release handler failed")
 
     def _fire(self, action: str) -> None:
+        """Queue `action` for the dispatch thread; returns at once (see module notes)."""
         log.debug("hotkey action: %s", action)
+        if self._dispatcher is None:          # stopped / never started: nothing would drain the queue
+            self._run(action)
+        else:
+            self._actions.put(action)
+
+    def _dispatch(self) -> None:
+        while True:
+            action = self._actions.get()
+            try:
+                if action is None:
+                    return
+                self._run(action)
+            finally:
+                self._actions.task_done()
+
+    def _run(self, action: str) -> None:
         for cb in list(self._callbacks.get(action, ())):
             try:
                 cb()

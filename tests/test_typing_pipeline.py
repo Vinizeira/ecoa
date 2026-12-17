@@ -195,6 +195,25 @@ def test_overlay_mode_types_nothing() -> None:
     assert overlay == [SCRIPT[1]] and field.text == ""
 
 
+def test_meeting_finals_are_never_typed_and_include_speaker() -> None:
+    orch, field, overlay = _build(mode="typing")
+    orch.cfg.ui.meeting_mode = True
+    orch.speaker_tracker = types.SimpleNamespace(label=lambda _samples, _started: "Ana")
+    orch.transcriber = _FakeModel({1_000_001: SCRIPT[1]})
+    orch._ready.set()
+    threading.Thread(target=orch._inference_loop, daemon=True).start()
+    orch.segment_q.put(AudioSegment(
+        1_000_001,
+        np.zeros(16000, np.float32),
+        True,
+        source="loopback",
+        started_wall_at=time.time(),
+    ))
+    _drain(orch, field, 1, overlay)
+    assert overlay == ["Ana: " + SCRIPT[1]]
+    assert field.text == ""
+
+
 def test_slow_partials_are_paced_but_finals_never_skipped() -> None:
     orch, field, overlay = _build(mode="overlay")
     model = _FakeModel(SCRIPT)

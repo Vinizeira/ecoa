@@ -79,7 +79,7 @@ def run(wav: str, model: str, device: str, ptt: bool) -> dict:
     sr = cfg.audio.sample_rate
     fs = frame_samples(cfg.audio)
     audio = _read_wav(wav)
-    regions = _regions(audio, fs, sr)
+    regions = _regions(audio, fs, sr, gap_s=cfg.audio.silence_to_end_ms / 1000)
     frames = orch.streamer.frames
     t0 = time.monotonic()
     releases: list[float] = []

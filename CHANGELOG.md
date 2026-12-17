@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.1.9 - 2026-12-16
+
+### Added
+- **Meeting mode:** an optional "Modo reunião" setting transcribes microphone and system audio
+  together, without typing into the focused application. The overlay and history label each
+  speaker as "Nome: texto", when the meeting app name is available, or as "Pessoa 1", "Pessoa 2",
+  and so on.
+- **Meeting history:** uncopied history entries are now removed automatically after 15 minutes.
+
+### Fixed
+- **Hotkeys:** `Ctrl+Alt+R` and the other hotkey actions now run reliably from the Windows keyboard
+  hook instead of occasionally doing nothing.
+- **Pill visibility:** the pill remains visible while dictating or the microphone is active, even
+  when the Ecoa window is hidden, and uses a clean vertical layout on the left or right edge.
+
+## 0.1.8 - 2026-12-16
+
+### Changed
+- **Pill placement:** the Focus pill can be placed at the top, bottom, left, or right screen edge
+  (Settings -> Appearance). Side placement uses a compact vertical layout and the position is saved.
+- **Longer pause before finalizing:** silence before a segment is finalized is now 3.0 s (was 0.5 s),
+  so brief thinking pauses no longer split one dictation into multiple segments.
+
+### Added
+- **Spoken emoji:** saying `emoji` plus a recognized Portuguese name (for example, `emoji coração`,
+  `emoji sorrindo`, `emoji foguete`) inserts the emoji character in the cleaned text.
+
+### Fixed
+- **Pill visibility:** the global show/hide shortcut can bring back a timed-out Focus pill, and the
+  pill stays visible while the mouse is held over it.
+
 ## 0.1.7 - 2026-12-16
 
 ### Changed

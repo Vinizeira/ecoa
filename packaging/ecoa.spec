@@ -15,8 +15,8 @@ from PyInstaller.utils.win32.versioninfo import (
 )
 
 ROOT = Path(SPECPATH).resolve().parent                    # repo root (SPECPATH = this folder)
-VERSION = (0, 1, 7, 0)
-VERSION_STR = "0.1.7"
+VERSION = (0, 1, 9, 0)
+VERSION_STR = "0.1.9"
 
 # ---------------------------------------------------------------- version resource
 version_info = VSVersionInfo(
@@ -60,7 +60,9 @@ hiddenimports = [
     "webrtcvad", "_webrtcvad",
     "pynput.keyboard._win32", "pynput.mouse._win32",
     "pyperclip",
+    "soundcard",
 ]
+hiddenimports += collect_submodules("soundcard")
 hiddenimports += collect_submodules("ecoa")              # lazily imported (ecoa.ui, ...)
 hiddenimports += collect_submodules("sherpa_onnx")       # Parakeet / Nemotron / SenseVoice backend
 hiddenimports += ["anthropic"]                           # "Limpeza com IA" (imported lazily)

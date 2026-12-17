@@ -31,6 +31,7 @@ from .history import HistoryList, SmoothScrollArea  # noqa: F401  (SmoothScrollA
 from .mascot import MascotView
 from .settings_dialog import (  # noqa: F401  (re-exported for callers of the old module)
     ACCENT_SWATCHES,
+    ISLAND_POSITIONS,
     SettingsDialog,
 )
 from .theme import current_theme
@@ -95,8 +96,21 @@ def clamp_island_width(width: int) -> int:
 
 
 def island_origin(area: "QRect", width: int, margin: int = 8) -> "QPoint":
-    """Top-left of a ``width``-wide island: horizontally centred at the top of ``area``."""
+    """Top-left of a horizontal island at the selected screen edge."""
     return QPoint(area.left() + (area.width() - width) // 2, area.top() + margin)
+
+
+def island_position_origin(area: "QRect", width: int, height: int,
+                           position: str, margin: int = 8) -> "QPoint":
+    """Place the island centered along its selected screen edge."""
+    if position == "bottom":
+        return QPoint(area.left() + (area.width() - width) // 2,
+                      area.bottom() - height + 1 - margin)
+    if position == "left":
+        return QPoint(area.left() + margin, area.top() + (area.height() - height) // 2)
+    if position == "right":
+        return QPoint(area.right() - width + 1 - margin, area.top() + (area.height() - height) // 2)
+    return island_origin(area, width, margin)
 
 
 class _IslandGrip(QWidget):
@@ -180,7 +194,7 @@ def screen_for(point: "QPoint", name: str = "") -> Any:
 
 # =========================================================================== FocusPill
 class FocusPill(QWidget):
-    """Island pill for Focus mode (never takes focus; fixed top-centre, free width persisted)."""
+    """Island pill for Focus mode (never takes focus; edge position and width persisted)."""
 
     requestToggleListen = pyqtSignal()
     requestDock = pyqtSignal()
@@ -189,6 +203,9 @@ class FocusPill(QWidget):
 
     HEIGHT = 48
     PEEK = 32          # transparent strip above the glass where Eco peeks out
+    VERTICAL_PEEK = 28
+    VERTICAL_WIDTH = 184
+    VERTICAL_MIN_HEIGHT = 220
 
     def __init__(self, settings: "QSettings | None" = None) -> None:
         require_qt()
@@ -197,6 +214,9 @@ class FocusPill(QWidget):
         self._has_text = False
         self._state = "loading"
         self.glass_width = ISLAND_DEFAULT_W
+        position = str(self._settings.value("island/position", "top") or "top")
+        self._position = position if position in {key for key, _ in ISLAND_POSITIONS} else "top"
+        self._vertical = False
         self.setObjectName("FocusPill")
         self.setWindowTitle("Ecoa")
         self.setWindowFlags(
@@ -210,17 +230,27 @@ class FocusPill(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         outer = QVBoxLayout(self)
+        self._outer = outer
         outer.setContentsMargins(0, self.PEEK, 0, 0)
         self.panel = GlassPanel(self, radius=self.HEIGHT / 2, shadow_margin=SHADOW)
         outer.addWidget(self.panel)
 
         row = QHBoxLayout(self.panel)
+        self._row = row
         row.setContentsMargins(SHADOW + 14, SHADOW + 6, SHADOW + 8, SHADOW + 6 + 2)
         row.setSpacing(8)
         self.dot = StatusDot(self.panel, diameter=8)
         self.dot.setFixedSize(16, 16)
         self.wave = WaveformVisualizer(18, self.panel, glow=False)
         self.wave.setFixedSize(64, 24)
+        self._status_row = QWidget(self.panel)
+        status_layout = QHBoxLayout(self._status_row)
+        status_layout.setContentsMargins(0, 0, 0, 0)
+        status_layout.setSpacing(8)
+        status_layout.addStretch(1)
+        status_layout.addWidget(self.dot)
+        status_layout.addWidget(self.wave)
+        status_layout.addStretch(1)
         self.sentence = TranscriptionLabel(self.panel, single_line=True, font_px=14)
         self.sentence.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.hint = CompactHint(self.panel)
@@ -232,14 +262,18 @@ class FocusPill(QWidget):
         self.btn_dock = IconButton("dock", "Abrir a visão completa", self.panel, size=32, icon_size=18)
         self.btn_hide = IconButton("close", "Ocultar (reabra pela bandeja)", self.panel, size=28,
                                    icon_size=14)
-        row.addWidget(self.dot)
-        row.addWidget(self.wave)
+        self._actions_row = QWidget(self.panel)
+        actions_layout = QHBoxLayout(self._actions_row)
+        actions_layout.setContentsMargins(0, 0, 0, 0)
+        actions_layout.setSpacing(4)
+        actions_layout.addWidget(self.btn_listen)
+        actions_layout.addWidget(self.btn_dock)
+        actions_layout.addWidget(self.btn_hide)
+        row.addWidget(self._status_row)
         row.addWidget(self.hint, 1)
         row.addWidget(self.sentence, 1)
         row.addWidget(self.state_label)
-        row.addWidget(self.btn_listen)
-        row.addWidget(self.btn_dock)
-        row.addWidget(self.btn_hide)
+        row.addWidget(self._actions_row)
         self.sentence.hide()
         self.btn_listen.clicked.connect(lambda *_: self.requestToggleListen.emit())
         self.btn_dock.clicked.connect(lambda *_: self.requestDock.emit())
@@ -258,6 +292,7 @@ class FocusPill(QWidget):
         except (TypeError, ValueError):
             saved = ISLAND_DEFAULT_W
         self.set_island_width(saved, save=False)
+        self.set_position(self._position, save=False)
 
     # ------------------------------------------------------------------ API
     def set_listening(self, listening: bool) -> None:
@@ -294,22 +329,74 @@ class FocusPill(QWidget):
         self.glass_width = clamp_island_width(width)
         if save:
             self._settings.setValue("island/width", self.glass_width)
-        self.state_label.setVisible(self.glass_width >= ISLAND_FULL_W)
-        self.setFixedWidth(self.glass_width + 2 * SHADOW)
+        self.state_label.setVisible(self._vertical or self.glass_width >= ISLAND_FULL_W)
+        self.setFixedWidth(self._window_width())
         for grip, x in zip(self._grips, (SHADOW, self.width() - SHADOW - ISLAND_GRIP_W)):
             grip.setGeometry(x, self.PEEK + SHADOW, ISLAND_GRIP_W, self.HEIGHT)
+            grip.setVisible(not self._vertical)
             grip.raise_()
+        if self._vertical:
+            self.setFixedHeight(max(
+                self.VERTICAL_MIN_HEIGHT,
+                self.VERTICAL_PEEK + self._row.sizeHint().height() + 2 * SHADOW + 2,
+            ))
+        else:
+            self.setFixedHeight(self.PEEK + self.HEIGHT + 2 * SHADOW + 2)
         self.place()
+
+    def _window_width(self) -> int:
+        return self.VERTICAL_WIDTH if self._vertical else self.glass_width + 2 * SHADOW
+
+    def _apply_position_layout(self) -> None:
+        self._vertical = self._position in ("left", "right")
+        if self._vertical:
+            self._row.setDirection(QVBoxLayout.Direction.TopToBottom)
+            self._row.setContentsMargins(14, 36, 14, 14)
+            self._row.setSpacing(10)
+            self._row.setStretch(1, 0)
+            self._row.setStretch(2, 0)
+            self._row.setAlignment(self._status_row, Qt.AlignmentFlag.AlignHCenter)
+            self._row.setAlignment(self.state_label, Qt.AlignmentFlag.AlignHCenter)
+            self._row.setAlignment(self._actions_row, Qt.AlignmentFlag.AlignHCenter)
+            self._outer.setContentsMargins(0, self.VERTICAL_PEEK, 0, 0)
+            self.state_label.setVisible(True)
+            self.state_label.setFixedWidth(self.VERTICAL_WIDTH - 2 * (SHADOW + 14))
+            self.state_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            self.mascot.move((self._window_width() - self.mascot.width()) // 2, 0)
+        else:
+            self._row.setDirection(QVBoxLayout.Direction.LeftToRight)
+            self._row.setContentsMargins(SHADOW + 14, SHADOW + 6, SHADOW + 8, SHADOW + 8)
+            self._row.setSpacing(8)
+            self._row.setStretch(1, 1)
+            self._row.setStretch(2, 1)
+            self._outer.setContentsMargins(0, self.PEEK, 0, 0)
+            self.state_label.setVisible(self.glass_width >= ISLAND_FULL_W)
+            self.state_label.setFixedWidth(72)
+            self.state_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
+            self.mascot.move(SHADOW + 14, self.PEEK + SHADOW - 44)
+        self.hint.set_stacked(self._vertical)
+        self._sync_text()
+
+    def set_position(self, position: str, save: bool = True) -> None:
+        """Set the pill's screen edge, using a vertical layout on the sides."""
+        if position not in {key for key, _ in ISLAND_POSITIONS}:
+            position = "top"
+        self._position = position
+        self._apply_position_layout()
+        if save:
+            self._settings.setValue("island/position", position)
+        self.set_island_width(self.glass_width, save=False)
 
     def reset_island_width(self) -> None:
         self._settings.remove("island/width")
         self.set_island_width(ISLAND_DEFAULT_W, save=False)
 
     def place(self) -> None:
-        """Move to the top centre of the screen under the mouse pointer."""
+        """Move to the selected edge of the screen under the mouse pointer."""
         screen = screen_for(QCursor.pos())
         if screen is not None:
-            self.move(island_origin(screen.availableGeometry(), self.width()))
+            self.move(island_position_origin(screen.availableGeometry(), self.width(), self.height(),
+                                              self._position))
 
     @guarded
     def mouseDoubleClickEvent(self, event: Any) -> None:  # noqa: N802
