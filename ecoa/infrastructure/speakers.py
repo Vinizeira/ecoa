@@ -501,11 +501,13 @@ class SpeakerTracker:
         self._last_label: str = "Participante"
         self._lock = threading.Lock()
         self._embedder_ready = embedder is not None
+        self._preload: threading.Thread | None = None
+        self._load_lock = threading.Lock()
 
     def _ensure_embedder(self):
         if self._embedder is not None:
             return self._embedder
-        with self._lock:
+        with self._load_lock:   # not self._lock: reset() must not wait behind a download
             if self._embedder is not None:
                 return self._embedder
             model_root = _ensure_speaker_model(self._model_dir)
@@ -513,12 +515,26 @@ class SpeakerTracker:
             self._embedder_ready = True
             return self._embedder
 
+    def preload(self) -> None:
+        """Download/load the voice model once, in the background (never on the transcription path)."""
+        if self._embedder is not None or self._preload is not None:
+            return
+
+        def run() -> None:
+            try:
+                self._ensure_embedder()
+            except Exception:  # one try per app run: a failed download must not retry on every segment
+                log.warning("speaker embedder unavailable; meeting speakers fall back to 'Participante'",
+                            exc_info=True)
+
+        self._preload = threading.Thread(target=run, name="speaker-model", daemon=True)
+        self._preload.start()
+
     def _embed(self, samples: np.ndarray) -> Optional[np.ndarray]:
-        try:
-            embedder = self._ensure_embedder()
-        except Exception:
-            log.warning("speaker embedder unavailable", exc_info=True)
+        if self._embedder is None:
+            self.preload()
             return None
+        embedder = self._embedder
         try:
             return embedder.embed(samples)
         except Exception:
@@ -570,6 +586,7 @@ class SpeakerTracker:
             return label
 
     def reset(self) -> None:
+        self.preload()
         with self._lock:
             self._clusters.clear()
             self._last_label = "Participante"
