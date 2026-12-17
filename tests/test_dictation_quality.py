@@ -168,3 +168,46 @@ def test_final_reuses_language_detected_on_its_own_partial() -> None:
     t.transcribe(AudioSegment(1, audio, True))                # its final: no detection pass
     t.transcribe(AudioSegment(2, audio, True))                # no partial decided it: detects
     assert calls == [None, None, "pt", None]
+
+
+def test_final_drops_previous_final_tail_in_another_language() -> None:
+    import types
+
+    import numpy as np
+
+    from ecoa.application.contracts import AudioSegment
+    from ecoa.application.settings import ModelConfig
+    from ecoa.infrastructure.transcriber import Transcriber
+
+    calls: list[tuple[str | None, str | None]] = []
+    state = {"lang": "es", "text": "Entonces, yo estoy"}
+
+    def transcribe(audio, **kw):
+        calls.append((kw.get("language"), kw.get("initial_prompt")))
+        info = types.SimpleNamespace(language=state["lang"], language_probability=0.95,
+                                     all_language_probs=[(state["lang"], 0.95), ("en", 0.05)])
+        return [types.SimpleNamespace(text=state["text"])], info
+
+    audio = np.zeros(32000, np.float32)                       # 2 s
+    # Locked language: the Spanish final's text must not prompt the Portuguese one.
+    t = Transcriber(ModelConfig(model_size="small"))
+    t._model = types.SimpleNamespace(transcribe=transcribe)
+    t.set_language("es")
+    t.transcribe(AudioSegment(1, audio, True))
+    t.set_language("pt")
+    state["text"] = "Tudo bem com voce"
+    t.transcribe(AudioSegment(2, audio, True), prompt="Entonces, yo estoy")
+    assert calls[-1][0] == "pt" and "Entonces" not in (calls[-1][1] or "")
+    t.transcribe(AudioSegment(3, audio, True), prompt="Tudo bem com voce")
+    assert calls[-1][0] == "pt" and "Tudo bem" in (calls[-1][1] or "")
+
+    # Auto-detect: the final detects pt after a Spanish final; the decode that returns text has no Spanish tail.
+    calls.clear()
+    state.update(lang="es", text="Entonces, yo estoy")
+    t = Transcriber(ModelConfig(model_size="small"))
+    t._model = types.SimpleNamespace(transcribe=transcribe)
+    t.transcribe(AudioSegment(1, audio, True))
+    state.update(lang="pt", text="Tudo bem com voce")
+    ev = t.transcribe(AudioSegment(2, audio, True), prompt="Entonces, yo estoy")
+    assert calls[-1][0] == "pt" and "Entonces" not in (calls[-1][1] or ""), calls
+    assert "Tudo bem" in ev.text and ev.language == "pt"
