@@ -82,6 +82,13 @@ else:  # pragma: no cover
 IDLE_UNLOAD_CHOICES: list[tuple[int, str]] = [(5, "5 minutos"), (15, "15 minutos"),
                                               (30, "30 minutos"), (0, "Sempre")]
 
+ISLAND_POSITIONS: tuple[tuple[str, str], ...] = (
+    ("top", "Em cima"),
+    ("bottom", "Embaixo"),
+    ("left", "Lateral esquerda (vertical)"),
+    ("right", "Lateral direita (vertical)"),
+)
+
 ACCENT_SWATCHES = [DEFAULT_ACCENT, ALT_ACCENT, "#34D399", "#F59E0B", "#F472B6"]
 
 HOTKEY_FIELDS: list[tuple[str, str, str]] = [
@@ -378,6 +385,15 @@ class SettingsDialog(QDialog):
         lay.addWidget(_role(QLabel("APARÊNCIA"), "heading"))
         intro = _role(QLabel("As mudanças aparecem na hora; “Salvar” as guarda."), "description")
         lay.addWidget(intro)
+        self.island_position = QComboBox()
+        self.island_position.setAccessibleName("Posição da pílula")
+        for key, label in ISLAND_POSITIONS:
+            self.island_position.addItem(label, key)
+        position = str(values.get("island_position", "top"))
+        index = self.island_position.findData(position)
+        self.island_position.setCurrentIndex(index if index >= 0 else 0)
+        lay.addLayout(self._row("Posição da pílula", self.island_position,
+                                "Escolha em qual borda da tela a pílula aparece."))
         op_row = QHBoxLayout()
         op_row.addWidget(QLabel("Opacidade"))
         op_row.addStretch(1)
@@ -465,6 +481,7 @@ class SettingsDialog(QDialog):
         lay.addStretch(1)
 
         self.opacity.valueChanged.connect(lambda *_: self._on_preview())
+        self.island_position.currentIndexChanged.connect(lambda *_: self._on_preview())
         self.theme_group.buttonClicked.connect(lambda *_: self._on_theme_clicked())
         self._sync_swatches()
         self._update_opacity_label()
@@ -657,6 +674,7 @@ class SettingsDialog(QDialog):
     def values(self) -> dict[str, Any]:
         theme = self.theme_key()
         out: dict[str, Any] = {
+            "island_position": str(self.island_position.currentData() or "top"),
             "opacity": round(self.opacity.value() / 100.0, 2),
             "theme": theme,
             # Dark / Light ship with the signature cyan; Custom = dark glass + picked accent.
@@ -673,7 +691,8 @@ class SettingsDialog(QDialog):
 
     def _preview_values(self) -> dict[str, Any]:
         v = self.values()
-        return {"opacity": v["opacity"], "theme": v["theme"], "accent": v["accent"]}
+        return {"opacity": v["opacity"], "theme": v["theme"], "accent": v["accent"],
+                "island_position": v["island_position"]}
 
     # ------------------------------------------------------------------ validation
     def _validate(self) -> str | None:
@@ -794,7 +813,8 @@ class SettingsDialog(QDialog):
     def reject(self) -> None:
         """Esc / Cancelar / fechar: revert any live preview, then close."""
         self.mic_page.stop_test()
-        self.previewChanged.emit({k: self._orig.get(k) for k in ("opacity", "theme", "accent")})
+        self.previewChanged.emit({k: self._orig.get(k)
+                                  for k in ("opacity", "theme", "accent", "island_position")})
         super().reject()
 
     # ------------------------------------------------------------------ dragging (frameless)

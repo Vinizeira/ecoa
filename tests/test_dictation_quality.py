@@ -112,6 +112,23 @@ def test_project_from_title() -> None:
     assert project_from_title("") is None
 
 
+
+def test_emoji_voice_phrases_portuguese() -> None:
+    assert _clean("emoji cora\u00e7\u00e3o", "pt") == "\u2764\uFE0F."
+    assert _clean("emoji sorrindo", "pt") == "\U0001F600."
+    assert _clean("emoji foguete", "pt") == "\U0001F680."
+    assert _clean("eu gostei emoji cora\u00e7\u00e3o", "pt") == "Eu gostei \u2764\uFE0F."
+    assert _clean("isso \u00e9 bom, emoji sorrindo, demais", "pt") == "Isso \u00e9 bom, \U0001F600, demais."
+    assert _clean("emoji cora\u00e7\u00e3o emoji foguete", "pt") == "\u2764\uFE0F \U0001F680."
+
+
+def test_emoji_voice_phrases_preserve_casing_and_literal_text() -> None:
+    assert _clean("Emoji Cora\u00e7\u00e3o", "pt") == "\u2764\uFE0F."
+    assert _clean("isso \u00e9 um emoji", "pt") == "Isso \u00e9 um emoji."
+    assert _clean("ela disse emoji mas n\u00e3o nome", "pt") == "Ela disse emoji mas n\u00e3o nome."
+    assert _clean("emoji unicornio", "pt") == "Emoji unicornio."
+    assert _clean("emoji sorrindo!", "pt") == "\U0001F600!"
+
 if __name__ == "__main__":
     failed = 0
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]

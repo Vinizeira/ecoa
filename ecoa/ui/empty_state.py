@@ -24,7 +24,7 @@ from .ui_components import QT_AVAILABLE, ProgressStrip, guarded, qcolor, require
 if QT_AVAILABLE:
     from PyQt6.QtCore import QPointF, Qt, pyqtSignal
     from PyQt6.QtGui import QIcon, QPainter, QPixmap
-    from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+    from PyQt6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 else:  # pragma: no cover
     class QWidget:  # type: ignore[no-redef]
         pass
@@ -236,7 +236,19 @@ class CompactHint(QWidget):
         lay.addWidget(self.progress)
         lay.addWidget(self.label)
         lay.addStretch(1)
+        self._lay = lay
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    @guarded
+    def set_stacked(self, stacked: bool) -> None:
+        """Keycaps above the words, centred: the side (vertical) pill is too narrow for one row."""
+        lay = self._lay
+        lay.setDirection(QBoxLayout.Direction.TopToBottom if stacked else QBoxLayout.Direction.LeftToRight)
+        lay.setSpacing(4 if stacked else 8)
+        centre = Qt.AlignmentFlag.AlignHCenter if stacked else Qt.AlignmentFlag(0)
+        for w in (self.keys, self.progress, self.label):
+            lay.setAlignment(w, centre)
+        lay.setStretch(lay.count() - 1, 0 if stacked else 1)
 
     @guarded
     def set_shortcut(self, combo: str) -> None:

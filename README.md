@@ -1,5 +1,7 @@
 # 🎙️ Ecoa
 
+<p align="left"><b>🇺🇸 English</b> | <a href="README.pt-BR.md">🇧🇷 Português</a></p>
+
 > Real-time, private voice dictation for Windows — hold a hotkey or listen continuously, then see the transcript or type it into the active application.
 
 <p align="left">
@@ -8,7 +10,7 @@
   <img src="https://img.shields.io/badge/faster--whisper-CTranslate2-orange?style=for-the-badge" alt="faster-whisper" />
   <img src="https://img.shields.io/badge/sherpa--onnx-Models-5C6BC0?style=for-the-badge" alt="sherpa-onnx" />
   <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6?style=for-the-badge" alt="Windows" />
-  <img src="https://img.shields.io/badge/Version-0.1.7-8A2BE2?style=for-the-badge" alt="Version 0.1.7" />
+  <img src="https://img.shields.io/badge/Version-0.1.9-8A2BE2?style=for-the-badge" alt="Version 0.1.9" />
   <img src="https://img.shields.io/badge/License-GPL%20v3-blue?style=for-the-badge" alt="License: GPL v3" />
   <img src="https://img.shields.io/badge/Status-In%20Development-yellow?style=for-the-badge" alt="Status: In Development" />
 </p>
