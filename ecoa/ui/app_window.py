@@ -121,6 +121,7 @@ _PILL_LABEL = {"loading": "Carregando", "ready": "Pronto", "listening": "Ouvindo
 
 #: states that keep the island (Focus pill) on screen; it hides ISLAND_LINGER_MS after leaving them
 _ISLAND_ACTIVE = ("loading", "listening", "speaking", "processing", "error")
+_ISLAND_DICTATING = ("listening", "speaking", "processing")
 ISLAND_LINGER_MS = 1800
 
 #: preferences emitted by requestSettings (see module docstring)
@@ -442,10 +443,10 @@ class PremiumUI(QObject):
 
     @guarded
     def on_level(self, rms: float) -> None:
-        """Mic RMS (linear, 0..1) -> waveform. Ignored unless listening *and* visible."""
-        if not self._listening or not self._visible:
+        """Mic RMS (linear, 0..1) -> waveform of whichever window is up. Ignored unless listening."""
+        if not self._listening:
             return
-        target = self.dock if self._view == "docked" else self.pill
+        target = self.dock if (self._visible and self._view == "docked") else self.pill
         target.wave.push_level(float(rms))
 
     @guarded
@@ -618,11 +619,18 @@ class PremiumUI(QObject):
         self._sync_island()
 
     def _sync_island(self) -> None:
-        """Focus view: the pill is up while dictating (or lingering) and hidden otherwise."""
-        if not self._visible or self._view != "focus":
+        """Focus view: the pill is up while dictating (or lingering) and hidden otherwise.
+
+        With Ecoa hidden the pill still comes up while dictating (a hotkey started it: the
+        user must see that the mic is on), but nothing else, such as loading, brings it back.
+        """
+        if self._visible and self._view != "focus":
             return
         holding_mouse = self._mouse_held_over_pill()
-        keep_for_state = self._state in _ISLAND_ACTIVE or self._island_linger.isActive()
+        if self._visible:
+            keep_for_state = self._state in _ISLAND_ACTIVE or self._island_linger.isActive()
+        else:
+            keep_for_state = self._state in _ISLAND_DICTATING
         if keep_for_state or holding_mouse:
             if not self.pill.isVisible():
                 self.pill.place()
