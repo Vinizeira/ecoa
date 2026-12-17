@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.9 - 2026-12-16
+
+### Added
+- **Meeting mode:** an optional "Modo reunião" setting transcribes microphone and system audio
+  together, without typing into the focused application. The overlay and history label each
+  speaker as "Nome: texto", when the meeting app name is available, or as "Pessoa 1", "Pessoa 2",
+  and so on.
+- **Meeting history:** uncopied history entries are now removed automatically after 15 minutes.
+
+### Fixed
+- **Hotkeys:** `Ctrl+Alt+R` and the other hotkey actions now run reliably from the Windows keyboard
+  hook instead of occasionally doing nothing.
+- **Pill visibility:** the pill remains visible while dictating or the microphone is active, even
+  when the Ecoa window is hidden, and uses a clean vertical layout on the left or right edge.
+
 ## 0.1.8 - 2026-12-16
 
 ### Changed
