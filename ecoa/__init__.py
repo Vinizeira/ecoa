@@ -1,3 +1,3 @@
 """Ecoa - real-time local voice-to-text."""
 
-__version__ = "0.1.8"
+__version__ = "0.1.9"
