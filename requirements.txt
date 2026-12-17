@@ -1,6 +1,7 @@
 # Ecoa — tested target: Python 3.10–3.12 (faster-whisper/ctranslate2 wheels)
 PyQt6>=6.5
 sounddevice>=0.4.6          # PortAudio is bundled in the Windows/macOS wheels; Linux: apt install libportaudio2
+SoundCard==0.4.6             # BSD WASAPI loopback capture for meeting mode
 numpy>=1.24
 faster-whisper>=1.0.3       # CTranslate2 backend, INT8 on CPU; bundles Silero VAD (onnxruntime)
 webrtcvad-wheels>=2.0.11    # prebuilt webrtcvad (no MSVC needed on Windows); optional: energy-VAD fallback
