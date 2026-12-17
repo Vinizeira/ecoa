@@ -88,6 +88,9 @@ def test_island_shows_while_dictating_then_hides(app, ini, monkeypatch):
         _state(ui, "listening")
         assert ui.pill.isVisible()                  # ...but a hotkey that opens the mic must show it
         assert not ui.isVisible()
+        ui.hide()
+        QtTest.QTest.qWait(300)
+        assert ui.pill.isVisible()                  # hiding while the mic is on keeps the pill up
         _state(ui, "ready")
         assert _hidden(ui)                          # and it goes away with the dictation
     finally:

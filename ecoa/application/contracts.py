@@ -26,6 +26,8 @@ class AudioSegment:
     sample_rate: int = 16_000
     started_at: float = field(default_factory=time.monotonic)   # speech onset (monotonic)
     emitted_at: float = field(default_factory=time.monotonic)   # when segmenter pushed it
+    source: str = "mic"
+    started_wall_at: float = field(default_factory=time.time)
 
     @property
     def duration_s(self) -> float:
@@ -44,6 +46,8 @@ class TranscriptEvent:
     audio_s: float = 0.0
     time_to_text_ms: float = 0.0   # segment.emitted_at -> event ready (end-to-end, set by main)
     created_at: float = field(default_factory=time.time)        # wall clock, for history
+    source: str = "mic"
+    speaker: str = "Você"
 
 
 @dataclass

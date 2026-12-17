@@ -43,6 +43,24 @@ def test_partial_transcript_skips_final_cleanup_and_previous_overlap() -> None:
     assert cleanup_calls == []
 
 
+def test_audio_and_transcript_events_keep_source_tags() -> None:
+    import numpy as np
+
+    from ecoa.application.contracts import AudioSegment
+
+    mic = AudioSegment(1, np.zeros(1600, np.float32), True)
+    loopback = AudioSegment(
+        1_000_001,
+        np.zeros(1600, np.float32),
+        True,
+        source="loopback",
+    )
+
+    assert mic.source == "mic"
+    assert loopback.source == "loopback"
+    assert mic.utterance_id != loopback.utterance_id
+
+
 def test_legacy_imports_still_resolve_to_domain_services() -> None:
     from ecoa.postprocess import TextCleaner as LegacyTextCleaner
     from ecoa.vocabulary import parse_entries as legacy_parse_entries
