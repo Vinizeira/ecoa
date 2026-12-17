@@ -311,10 +311,16 @@ _COMMON_CTRL_LETTERS = frozenset("acvxzyfsnopwtrelqdbiugkhjm")
 
 def split_combo(combo: str) -> tuple[list[str], str]:
     """``'<ctrl>+<alt>+l'`` -> (``['<ctrl>', '<alt>']``, ``'l'``). Key is '' if there is none."""
-    parts = [p.strip().lower() for p in (combo or "").split("+") if p.strip()]
+    value = (combo or "").strip().lower()
+    if value == "+":
+        return [], "+"
+    plus_key = value.endswith("++")
+    if plus_key:
+        value = value[:-1]
+    parts = [p.strip() for p in value.split("+") if p.strip()]
     mods = [m for m in _MOD_ORDER if m in parts]
     keys = [p for p in parts if p not in _MODS]
-    return mods, (keys[0] if keys else "")
+    return mods, ("+" if plus_key else (keys[0] if keys else ""))
 
 
 def combo_labels(combo: str) -> list[str]:
@@ -339,7 +345,7 @@ def canonical_combo(combo: str) -> str:
 def validate_combo(combo: str, label: str, others: dict[str, str]) -> tuple[str | None, str | None]:
     """Check a recorded combo. Returns ``(error, warning)``; ``error`` blocks saving.
 
-    * rejects empty / modifier-only / single-key combos (they would hijack typing),
+    * rejects empty / modifier-only combos,
     * rejects Shift+<key> without Ctrl/Alt/Win (types capital letters),
     * rejects combos reserved by Windows,
     * rejects a combo already used by another Ecoa action (or nested inside one),
@@ -348,9 +354,7 @@ def validate_combo(combo: str, label: str, others: dict[str, str]) -> tuple[str 
     mods, key = split_combo(combo)
     if not key:
         return "Escolha uma tecla além dos modificadores (Ctrl, Alt…).", None
-    if not mods:
-        return "Um atalho precisa de pelo menos um modificador (Ctrl, Alt ou Win).", None
-    if not ({"<ctrl>", "<alt>", "<cmd>"} & set(mods)):
+    if mods and not ({"<ctrl>", "<alt>", "<cmd>"} & set(mods)):
         return "Use Ctrl, Alt ou Win junto com a tecla (Shift sozinho digitaria letras).", None
     canon = canonical_combo(combo)
     if canon in RESERVED_COMBOS:
@@ -365,7 +369,9 @@ def validate_combo(combo: str, label: str, others: dict[str, str]) -> tuple[str 
         if mine < theirs or theirs < mine:
             return f"Conflita com “{other_label}” ({format_combo(other)}): um contém o outro.", None
     warning = None
-    if "<alt>" not in mods and "<cmd>" not in mods:
+    if not mods:
+        warning = "Uma tecla simples também pode acionar o atalho enquanto você digita."
+    elif "<alt>" not in mods and "<cmd>" not in mods:
         common = key in _COMMON_CTRL_LETTERS and "<ctrl>" in mods and "<shift>" not in mods
         warning = (f"{format_combo(canon)} é usado por muitos apps"
                    + (" (copiar, colar, buscar…)" if common else "")

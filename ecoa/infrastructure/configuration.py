@@ -46,7 +46,7 @@ class ConfigStore:
         # Older saved defaults finalized every 500-700 ms pause, breaking thought continuations.
         if cfg.audio.silence_to_end_ms in (500, 700):
             cfg.audio.silence_to_end_ms = AudioConfig().silence_to_end_ms
-        if cfg.audio.partial_interval_s == 1.0:
+        if cfg.audio.partial_interval_s in (0.4, 1.0):
             cfg.audio.partial_interval_s = AudioConfig().partial_interval_s
 
     @staticmethod

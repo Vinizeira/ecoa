@@ -492,7 +492,7 @@ class SettingsDialog(QDialog):
         w, lay = self._page()
         lay.addWidget(_role(QLabel("ATALHOS GLOBAIS"), "heading"))
         intro = _role(QLabel("Funcionam em qualquer programa. Clique no campo e pressione a "
-                             "combinação desejada (Backspace restaura o padrão)."), "description")
+                             "tecla ou combinação desejada (Backspace restaura o padrão)."), "description")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         self._hotkey_fields: dict[str, HotkeyField] = {}
