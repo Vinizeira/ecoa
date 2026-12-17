@@ -28,6 +28,7 @@ import re
 import sqlite3
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,9 @@ if TYPE_CHECKING:  # only for annotations: keeps this module free of numpy at ru
     from ecoa.application.contracts import TranscriptEvent
 
 log = logging.getLogger(__name__)
+
+#: uncopied entries are permanently deleted this many seconds after they were created
+EXPIRY_S = 15 * 60
 
 _COLUMNS = ("id", "created_at", "text", "language", "mode", "audio_s", "latency_ms", "rtf")
 
@@ -47,7 +51,8 @@ CREATE TABLE IF NOT EXISTS history (
     mode        TEXT    NOT NULL,          -- "overlay" | "typing"
     audio_s     REAL    NOT NULL DEFAULT 0,
     latency_ms  REAL    NOT NULL DEFAULT 0,
-    rtf         REAL    NOT NULL DEFAULT 0
+    rtf         REAL    NOT NULL DEFAULT 0,
+    kept        INTEGER NOT NULL DEFAULT 1   -- 0 = auto-deleted after EXPIRY_S unless copied
 );
 CREATE INDEX IF NOT EXISTS idx_history_created_at ON history(created_at);
 """
@@ -106,6 +111,9 @@ class HistoryStore:
         except sqlite3.Error as exc:  # e.g. read-only media: keep going in default mode
             log.warning("could not enable WAL on %s: %s", self.db_path, exc)
         cur.executescript(_SCHEMA)
+        if not any(r[1] == "kept" for r in cur.execute("PRAGMA table_info(history)")):
+            # Old database: rows that already exist count as kept (DEFAULT 1), nothing is lost.
+            cur.execute("ALTER TABLE history ADD COLUMN kept INTEGER NOT NULL DEFAULT 1")
         self.fts_enabled = self._init_fts(cur)
         log.info("history store at %s (search: %s)", self.db_path,
                  "fts5" if self.fts_enabled else "LIKE")
@@ -147,8 +155,8 @@ class HistoryStore:
                 return -1
             try:
                 cur = self._conn.execute(
-                    "INSERT INTO history (created_at, text, language, mode, audio_s, latency_ms, rtf)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO history (created_at, text, language, mode, audio_s, latency_ms, rtf, kept)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
                     (
                         float(ev.created_at),
                         ev.text,
@@ -163,6 +171,19 @@ class HistoryStore:
             except sqlite3.Error as exc:
                 log.error("failed to store transcript: %s", exc)
                 return -1
+
+    def keep(self, created_at: float) -> None:
+        """Mark the entry created at `created_at` as copied: it is never auto-deleted."""
+        self._exec("UPDATE history SET kept = 1 WHERE created_at = ?", (float(created_at),))
+
+    def purge_expired(self, now: float | None = None) -> list[float]:
+        """Permanently delete uncopied rows older than EXPIRY_S. Returns their `created_at`."""
+        cutoff = (time.time() if now is None else now) - EXPIRY_S
+        rows = self._query("SELECT created_at FROM history WHERE kept = 0 AND created_at < ?",
+                           (cutoff,))
+        if rows:
+            self._exec("DELETE FROM history WHERE kept = 0 AND created_at < ?", (cutoff,))
+        return [r["created_at"] for r in rows]
 
     def recent(self, limit: int = 50) -> list[dict]:
         """Newest-first list of rows as dicts."""
@@ -248,6 +269,15 @@ class HistoryStore:
             except sqlite3.Error as exc:
                 log.error("history query failed: %s", exc)
                 return [] if swallow else None
+
+    def _exec(self, sql: str, params: tuple) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            try:
+                self._conn.execute(sql, params)
+            except sqlite3.Error as exc:
+                log.error("history write failed: %s", exc)
 
     def __enter__(self) -> "HistoryStore":
         return self
