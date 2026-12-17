@@ -185,3 +185,31 @@ def test_cosine_and_normalize():
     assert abs(_cosine(a, c)) < 0.01
     n = _normalize(np.array([3.0, 4.0], dtype=np.float32))
     assert abs(float(np.linalg.norm(n)) - 1.0) < 1e-6
+
+
+def test_label_never_downloads_on_the_transcription_path(monkeypatch):
+    import threading
+    import time
+
+    import numpy as np
+
+    from ecoa.infrastructure import speakers
+
+    gate = threading.Event()
+    calls = []
+
+    def slow_download(_model_dir):
+        calls.append(1)
+        gate.wait(5)
+        raise OSError("offline")
+
+    monkeypatch.setattr(speakers, "_ensure_speaker_model", slow_download)
+    tracker = speakers.SpeakerTracker(screen_reader=lambda: None)
+    t0 = time.monotonic()
+    assert tracker.label(np.zeros(16000 * 2, dtype=np.float32), time.time()) == "Participante"
+    tracker.reset()                                  # must not wait behind the download either
+    assert time.monotonic() - t0 < 0.5
+    gate.set()
+    tracker._preload.join(2)
+    tracker.label(np.zeros(16000 * 2, dtype=np.float32), time.time())
+    assert calls == [1]                              # a failed download is not retried per segment
