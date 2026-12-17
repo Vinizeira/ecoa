@@ -25,6 +25,7 @@ from ecoa.config import AppConfig  # noqa: E402
 from ecoa.application.contracts import AudioSegment, TranscriptEvent  # noqa: E402
 from ecoa.main import Orchestrator, QtBridge  # noqa: E402
 from ecoa.domain.text_cleaner import TextCleaner  # noqa: E402
+from ecoa.domain.corrections import RepetitionCorrectionSuggester  # noqa: E402
 from ecoa.infrastructure.typer import TextTyper  # noqa: E402
 
 
@@ -109,6 +110,12 @@ def _build(mode: str = "typing", partials: bool = True):
     orch.segment_q = queue.Queue(maxsize=16)
     orch._ready, orch._stop = threading.Event(), threading.Event()
     orch._lock = threading.RLock()
+    orch._final_context_lock = threading.RLock()
+    orch._final_texts = []
+    orch._last_final_utterance_id = None
+    orch.correction_suggester = RepetitionCorrectionSuggester(
+        enabled=cfg.text.correction_suggestions
+    )
     orch._busy, orch._listening, orch._ptt_active = False, True, False
     orch._partials_enabled, orch._slow_streak = partials, 0
     orch._last_final, orch._last_final_text = "", None
@@ -195,11 +202,24 @@ def test_overlay_mode_types_nothing() -> None:
     assert overlay == [SCRIPT[1]] and field.text == ""
 
 
+def test_spoken_edit_words_remain_ordinary_dictation() -> None:
+    phrase = "Ecoa, desfazer."
+    orch, field, overlay = _build()
+    orch.transcriber = _FakeModel({4: phrase})
+    orch._ready.set()
+    threading.Thread(target=orch._inference_loop, daemon=True).start()
+    orch.segment_q.put(_seg(4, True))
+    _drain(orch, field, 1, overlay)
+    assert overlay == [phrase]
+    assert field.text == phrase
+
+
 def test_meeting_finals_are_never_typed_and_include_speaker() -> None:
     orch, field, overlay = _build(mode="typing")
     orch.cfg.ui.meeting_mode = True
     orch.speaker_tracker = types.SimpleNamespace(label=lambda _samples, _started: "Ana")
-    orch.transcriber = _FakeModel({1_000_001: SCRIPT[1]})
+    phrase = "Ecoa, desfazer."
+    orch.transcriber = _FakeModel({1_000_001: phrase})
     orch._ready.set()
     threading.Thread(target=orch._inference_loop, daemon=True).start()
     orch.segment_q.put(AudioSegment(
@@ -210,7 +230,21 @@ def test_meeting_finals_are_never_typed_and_include_speaker() -> None:
         started_wall_at=time.time(),
     ))
     _drain(orch, field, 1, overlay)
-    assert overlay == ["Ana: " + SCRIPT[1]]
+    assert overlay == ["Ana: " + phrase]
+    assert field.text == ""
+
+
+def test_meeting_microphone_speech_is_never_swallowed_as_an_edit_command() -> None:
+    phrase = "Ecoa, desfazer."
+    orch, field, overlay = _build(mode="typing")
+    orch.cfg.ui.meeting_mode = True
+    orch.speaker_tracker = types.SimpleNamespace(label=lambda _samples, _started: "Ana")
+    orch.transcriber = _FakeModel({5: phrase})
+    orch._ready.set()
+    threading.Thread(target=orch._inference_loop, daemon=True).start()
+    orch.segment_q.put(_seg(5, True))
+    _drain(orch, field, 1, overlay)
+    assert overlay == ["Você: " + phrase]
     assert field.text == ""
 
 
