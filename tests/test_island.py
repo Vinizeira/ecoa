@@ -57,6 +57,17 @@ def _hidden(ui, timeout_ms=3000):
     return False
 
 
+def _dispose_ui(ui, app):
+    for animation in list(ui._anims):
+        animation.stop()
+        animation.deleteLater()
+    ui._anims.clear()
+    ui.pill.deleteLater()
+    ui.dock.deleteLater()
+    ui.deleteLater()
+    app.processEvents()
+
+
 def test_island_shows_while_dictating_then_hides(app, ini, monkeypatch):
     monkeypatch.setattr(app_window, "ISLAND_LINGER_MS", 80)
     ui = app_window.PremiumUI(SimpleNamespace(opacity=0.92, font_family="Segoe UI", start_mode="overlay"))
@@ -94,9 +105,52 @@ def test_island_shows_while_dictating_then_hides(app, ini, monkeypatch):
         _state(ui, "ready")
         assert _hidden(ui)                          # and it goes away with the dictation
     finally:
-        ui.pill.deleteLater()
-        ui.dock.deleteLater()
-        app.processEvents()
+        _dispose_ui(ui, app)
+
+
+def test_meeting_mode_keeps_full_conversation_open_until_clear(app, ini):
+    ui = app_window.PremiumUI(
+        SimpleNamespace(opacity=0.92, font_family="Segoe UI", start_mode="overlay"),
+        app_cfg=SimpleNamespace(ui=SimpleNamespace(meeting_mode=False)),
+    )
+    try:
+        ui._toggle_meeting_mode(True)
+        assert ui.view == "docked"
+        assert ui.isVisible() and ui.dock.isVisible()
+        assert ui.dock.history.retain_until_clear
+
+        ui.on_transcript(SimpleNamespace(utterance_id=1, text="Primeiro trecho.", is_final=True))
+        ui.on_transcript(SimpleNamespace(utterance_id=2, text="Segundo trecho.", is_final=True))
+        _state(ui, "ready")
+        assert ui.dock.history.finals == ["Primeiro trecho.", "Segundo trecho."]
+        assert ui.dock.isVisible()
+
+        ui.clear()
+        assert ui.dock.history.finals == []
+        assert ui.dock.isVisible()
+        ui._toggle_meeting_mode(False)
+        assert ui.view == "focus"
+        assert not ui.dock.history.retain_until_clear
+    finally:
+        _dispose_ui(ui, app)
+
+
+def test_persisted_meeting_mode_starts_in_full_view(app, ini):
+    ini().setValue("view", "focus")
+    ui = app_window.PremiumUI(
+        SimpleNamespace(opacity=0.92, font_family="Segoe UI", start_mode="overlay"),
+        app_cfg=SimpleNamespace(ui=SimpleNamespace(meeting_mode=True)),
+    )
+    try:
+        assert ui.view == "docked"
+        assert ui.dock.history.retain_until_clear
+        assert ini().value("meeting/previous_view") == "focus"
+        ui.show()
+        assert ui.dock.isVisible()
+        ui._toggle_meeting_mode(False)
+        assert ui.view == "focus"
+    finally:
+        _dispose_ui(ui, app)
 
 
 def test_visibility_hotkey_restores_timed_out_pill(app, ini, monkeypatch):

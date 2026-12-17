@@ -59,6 +59,17 @@ def test_old_audio_defaults_move_to_continuation_window_but_custom_values_stay(t
     assert config.audio.partial_interval_s == 2.0
 
 
+def test_previous_live_preview_default_migrates_to_faster_interval(tmp_path) -> None:
+    (tmp_path / "config.json").write_text(
+        json.dumps({"audio": {"partial_interval_s": 0.4}}),
+        encoding="utf-8",
+    )
+
+    config = ConfigStore(tmp_path).load()
+
+    assert config.audio.partial_interval_s == 0.25
+
+
 def test_saved_500ms_endpoint_migrates_to_continuation_window(tmp_path) -> None:
     (tmp_path / "config.json").write_text(
         json.dumps({"audio": {"silence_to_end_ms": 500}}),
