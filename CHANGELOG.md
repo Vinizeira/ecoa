@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.12 - 2026-12-17
+
+### Added
+- **Natural sentence correction:** optionally repeat a corrected sentence; Ecoa replaces only a high-confidence matching span and offers Undo. Ambiguous or intentional repetitions remain separate.
+- **Vocabulary suggestions:** approve a correction before saving it to the local vocabulary.
+- **Writing profiles and templates:** select writing profiles and manage reusable multi-line templates locally.
+- **Meeting notes:** confirm a text-only summary request or export a local TXT/Markdown transcript with timestamps and speaker labels.
+- **Transcript review and performance:** low-confidence results are marked for review, with local inference time and real-time factor shown on transcript cards.
+- **Pill placement menus:** choose and save the pill position from quick and context menus.
+
+### Changed
+- **Correction UX:** sentence correction uses natural repetition instead of spoken command prefixes.
+
 ## 0.1.11 - 2026-12-17
 
 ### Added

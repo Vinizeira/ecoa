@@ -173,6 +173,32 @@ class HistoryStore:
                 log.error("failed to store transcript: %s", exc)
                 return -1
 
+    def replace_texts(self, updates: tuple[tuple[float, str], ...] | list[tuple[float, str]]) -> bool:
+        """Atomically update several final rows, rolling back if any target is missing."""
+        with self._lock:
+            if self._closed:
+                return False
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                for created_at, text in updates:
+                    cur = self._conn.execute(
+                        "UPDATE history SET text = ? WHERE id = ("
+                        "SELECT id FROM history WHERE created_at = ? ORDER BY id DESC LIMIT 1)",
+                        (str(text), float(created_at)),
+                    )
+                    if not cur.rowcount:
+                        self._conn.execute("ROLLBACK")
+                        return False
+                self._conn.execute("COMMIT")
+                return True
+            except sqlite3.Error as exc:
+                try:
+                    self._conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                log.error("failed to replace transcript: %s", exc)
+                return False
+
     def clear_all(self) -> None:
         """Permanently remove every transcript from history."""
         self._exec("DELETE FROM history", ())
@@ -193,7 +219,7 @@ class HistoryStore:
     def recent(self, limit: int = 50) -> list[dict]:
         """Newest-first list of rows as dicts."""
         return self._query(
-            f"SELECT {', '.join(_COLUMNS)} FROM history"
+            f"SELECT {', '.join(_COLUMNS)} FROM history WHERE text <> ''"
             " ORDER BY created_at DESC, id DESC LIMIT ?",
             (max(0, int(limit)),),
         )
@@ -212,7 +238,7 @@ class HistoryStore:
             cols = ", ".join(f"h.{c}" for c in _COLUMNS)
             rows = self._query(
                 f"SELECT {cols} FROM history_fts f JOIN history h ON h.id = f.rowid"
-                " WHERE history_fts MATCH ? ORDER BY h.created_at DESC, h.id DESC LIMIT ?",
+                " WHERE history_fts MATCH ? AND h.text <> '' ORDER BY h.created_at DESC, h.id DESC LIMIT ?",
                 (match, limit),
                 swallow=False,
             )
@@ -223,7 +249,7 @@ class HistoryStore:
         params: list[Any] = [f"%{_escape_like(w)}%" for w in words]
         params.append(limit)
         return self._query(
-            f"SELECT {', '.join(_COLUMNS)} FROM history WHERE {clauses}"
+            f"SELECT {', '.join(_COLUMNS)} FROM history WHERE text <> '' AND {clauses}"
             " ORDER BY created_at DESC, id DESC LIMIT ?",
             tuple(params),
         )
@@ -231,7 +257,7 @@ class HistoryStore:
     def export_json(self, path: Path) -> int:
         """Write the whole history (oldest first) as a JSON array. Returns the row count."""
         rows = self._query(
-            f"SELECT {', '.join(_COLUMNS)} FROM history ORDER BY created_at ASC, id ASC", ()
+            f"SELECT {', '.join(_COLUMNS)} FROM history WHERE text <> '' ORDER BY created_at ASC, id ASC", ()
         )
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)

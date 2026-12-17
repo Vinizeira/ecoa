@@ -953,6 +953,10 @@ class TranscriptionLabel(QWidget):
         self._max_finals = max(10, int(max_finals))
         self._font_px = int(font_px or (14 if single_line else 16))
         self._finals: list[str] = []
+        self._final_uids: list[int] = []
+        self._final_times: list[float] = []
+        self._correction_pending: dict[int, tuple[Any, str]] = {}
+        self._correction_before: dict[tuple[int, float], tuple[str, str]] = {}
         self._partial = ""
         self._partial_uid = -1
         self._placeholder = ""
@@ -1025,8 +1029,13 @@ class TranscriptionLabel(QWidget):
         self.update()
 
     @guarded
-    def commit_final(self, uid: int, text: str) -> None:
+    def commit_final(self, uid: int, text: str, ts: float | None = None) -> None:
         """Commit a final: previous fresh -> old, new text becomes fresh and animates in."""
+        pending = self._correction_pending.pop(int(uid), None)
+        if pending is not None:
+            match, prefix = pending
+            residual = getattr(match, "current_residual_text", "") or ""
+            text = prefix + residual if residual.strip() else ""
         text = (text or "").strip()
         had_partial = bool(self._partial)
         if self._partial_uid == int(uid) or not text:
@@ -1045,6 +1054,8 @@ class TranscriptionLabel(QWidget):
             self._prev_line = "" if had_partial else self.last_final
             self._prev_line_partial = False
         self._finals.append(text)
+        self._final_uids.append(int(uid))
+        self._final_times.append(float(ts or 0.0))
         if not self._single:
             if len(self._finals) > 1:
                 self._append_old(self._finals[-2])
@@ -1067,8 +1078,82 @@ class TranscriptionLabel(QWidget):
         self.update()
 
     @guarded
+    def apply_correction(self, match: Any) -> bool:
+        target = self._find_final(match.previous_utterance_id, match.previous_created_at)
+        if target is None:
+            return False
+        original = self._finals[target]
+        source = str(match.previous_text or "")
+        if not source or original.count(source) != 1:
+            return False
+        offset = original.index(source)
+        start, end = int(match.previous_span_start), int(match.previous_span_end)
+        if not 0 <= start <= end <= len(source):
+            return False
+        prefix = original[:offset]
+        speaker_tag = f"{match.speaker}: "
+        if not prefix and source.startswith(speaker_tag):
+            prefix = speaker_tag
+        self._correction_before[(int(match.previous_utterance_id), float(match.previous_created_at))] = (original, prefix)
+        self._finals[target] = original[:offset + start] + str(match.corrected_text) + original[offset + end:]
+        current = self._find_final(match.current_utterance_id, match.current_created_at)
+        current_residual = getattr(match, "current_residual_text", "") or ""
+        residual = ((current_residual if not prefix or current_residual.startswith(prefix)
+                     else prefix + current_residual) if current_residual.strip() else "")
+        if current is None:
+            self._correction_pending[int(match.current_utterance_id)] = (match, prefix)
+        elif residual.strip():
+            self._finals[current] = residual.strip()
+        else:
+            self._drop_final(current)
+        self._refresh_correction_view()
+        return True
+
+    @guarded
+    def undo_correction(self, match: Any) -> None:
+        self._correction_pending.pop(int(match.current_utterance_id), None)
+        key = int(match.previous_utterance_id), float(match.previous_created_at)
+        target = self._find_final(*key)
+        before = self._correction_before.pop(key, None)
+        prefix = before[1] if before is not None else ""
+        if target is not None:
+            self._finals[target] = before[0] if before is not None else str(match.previous_text)
+        current = self._find_final(match.current_utterance_id, match.current_created_at)
+        current_text = str(match.current_text or "")
+        text = current_text if not prefix or current_text.startswith(prefix) else prefix + current_text
+        if current is None and text.strip():
+            self._finals.append(text.strip())
+            self._final_uids.append(int(match.current_utterance_id))
+            self._final_times.append(float(match.current_created_at))
+        elif current is not None:
+            self._finals[current] = text
+        self._refresh_correction_view()
+
+    def _find_final(self, uid: int, ts: float) -> int | None:
+        key = int(uid), float(ts)
+        return next((i for i, item in enumerate(zip(self._final_uids, self._final_times))
+                     if item == key), None)
+
+    def _drop_final(self, index: int) -> None:
+        del self._finals[index]
+        del self._final_uids[index]
+        del self._final_times[index]
+
+    def _refresh_correction_view(self) -> None:
+        if not self._single:
+            self._rebuild_old()
+            self._render_fresh()
+            self._relayout()
+        self._prev_line = ""
+        self.update()
+
+    @guarded
     def clear_all(self) -> None:
         self._finals.clear()
+        self._final_uids.clear()
+        self._final_times.clear()
+        self._correction_pending.clear()
+        self._correction_before.clear()
         self._partial, self._partial_uid = "", -1
         self._prev_line = ""
         self._enter_anim.stop()

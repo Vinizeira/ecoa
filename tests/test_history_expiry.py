@@ -61,6 +61,22 @@ def test_meeting_history_stays_until_explicit_clear(tmp_path):
         assert s.search("reunião") == []
 
 
+def test_correction_updates_two_rows_atomically_and_hides_empty_residual(tmp_path):
+    with HistoryStore(tmp_path / "corrections.sqlite3") as s:
+        s.add(_ev("before sentence", 10.0), "overlay")
+        s.add(_ev("corrected sentence", 11.0), "overlay")
+
+        assert s.replace_texts([(10.0, "after sentence"), (11.0, "")])
+        assert [r["text"] for r in s.recent()] == ["after sentence"]
+        assert s.search("before") == []
+        assert s.search("after")[0]["text"] == "after sentence"
+
+        assert s.replace_texts([(10.0, "before sentence"), (11.0, "corrected sentence")])
+        assert {r["text"] for r in s.recent()} == {"before sentence", "corrected sentence"}
+        assert not s.replace_texts([(10.0, "partial"), (99.0, "missing")])
+        assert {r["text"] for r in s.recent()} == {"before sentence", "corrected sentence"}
+
+
 def test_ui_list_drops_purged_cards(app):
     from ecoa.ui.history import HistoryList
     h = HistoryList()

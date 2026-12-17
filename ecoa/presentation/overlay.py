@@ -80,6 +80,7 @@ try:
         QHBoxLayout,
         QLabel,
         QMenu,
+        QPushButton,
         QSizePolicy,
         QSystemTrayIcon,
         QTextEdit,
@@ -101,6 +102,9 @@ except ImportError as _qt_exc:  # pragma: no cover - depends on the environment
         pass
 
     class QLabel(QWidget):  # type: ignore[no-redef]
+        pass
+
+    class QPushButton(QWidget):  # type: ignore[no-redef]
         pass
 
     def pyqtSignal(*_a: Any, **_k: Any) -> Any:  # type: ignore[no-redef]
@@ -432,6 +436,10 @@ class TranscriptView(QTextEdit):
         super().__init__(parent)
         self._max_lines = max(1, int(max_lines))
         self._finals: list[str] = []
+        self._final_uids: list[int] = []
+        self._final_times: list[float] = []
+        self._correction_pending: dict[int, tuple[Any, str]] = {}
+        self._correction_before: dict[tuple[int, float], tuple[str, str]] = {}
         self._last_final_uid = -1
         self._partial = ""
         self._partial_uid = -1
@@ -478,21 +486,97 @@ class TranscriptView(QTextEdit):
         self._partial, self._partial_uid = text, uid
         self._render()
 
-    def commit_final(self, uid: int, text: str) -> None:
+    def commit_final(self, uid: int, text: str, ts: float | None = None) -> None:
+        pending = self._correction_pending.pop(int(uid), None)
+        if pending is not None:
+            match, prefix = pending
+            residual = getattr(match, "current_residual_text", "") or ""
+            text = prefix + residual if residual.strip() else ""
         self._last_final_uid = max(self._last_final_uid, uid)
         if self._partial_uid <= uid:
             self._partial, self._partial_uid = "", -1
         if text:
             self._finals.append(text)
+            self._final_uids.append(int(uid))
+            self._final_times.append(float(ts or 0.0))
             if len(self._finals) > 200:  # hard memory bound; line trimming normally wins
                 del self._finals[:-200]
+                del self._final_uids[:-200]
+                del self._final_times[:-200]
             self._fade = 0.0
             self._fade_anim.stop()
             self._fade_anim.start()
         self._render()
 
+    def apply_correction(self, match: Any) -> bool:
+        target = self._find_final(match.previous_utterance_id, match.previous_created_at)
+        if target is None:
+            return False
+        index = target
+        original = self._finals[index]
+        source = str(match.previous_text or "")
+        if not source or original.count(source) != 1:
+            return False
+        offset = original.index(source)
+        start, end = int(match.previous_span_start), int(match.previous_span_end)
+        if not 0 <= start <= end <= len(source):
+            return False
+        prefix = original[:offset]
+        speaker_tag = f"{match.speaker}: "
+        if not prefix and source.startswith(speaker_tag):
+            prefix = speaker_tag
+        self._correction_before[(int(match.previous_utterance_id), float(match.previous_created_at))] = (original, prefix)
+        self._finals[index] = original[:offset + start] + str(match.corrected_text) + original[offset + end:]
+        current = self._find_final(match.current_utterance_id, match.current_created_at)
+        current_residual = getattr(match, "current_residual_text", "") or ""
+        residual = ((current_residual if not prefix or current_residual.startswith(prefix)
+                     else prefix + current_residual) if current_residual.strip() else "")
+        if current is None:
+            self._correction_pending[int(match.current_utterance_id)] = (match, prefix)
+        elif residual.strip():
+            self._finals[current] = residual.strip()
+        else:
+            self._drop_final(current)
+        self._render()
+        return True
+
+    def undo_correction(self, match: Any) -> None:
+        self._correction_pending.pop(int(match.current_utterance_id), None)
+        target = self._find_final(match.previous_utterance_id, match.previous_created_at)
+        before = self._correction_before.pop(
+            (int(match.previous_utterance_id), float(match.previous_created_at)), None)
+        prefix = before[1] if before is not None else ""
+        if target is not None:
+            self._finals[target] = before[0] if before is not None else str(match.previous_text)
+        current = self._find_final(match.current_utterance_id, match.current_created_at)
+        if current is None:
+            current_text = str(match.current_text or "")
+            text = current_text if not prefix or current_text.startswith(prefix) else prefix + current_text
+            if text.strip():
+                self._finals.append(text.strip())
+                self._final_uids.append(int(match.current_utterance_id))
+                self._final_times.append(float(match.current_created_at))
+        else:
+            current_text = str(match.current_text or "")
+            self._finals[current] = current_text if not prefix or current_text.startswith(prefix) else prefix + current_text
+        self._render()
+
+    def _find_final(self, uid: int, ts: float) -> int | None:
+        key = int(uid), float(ts)
+        return next((i for i, item in enumerate(zip(self._final_uids, self._final_times))
+                     if item == key), None)
+
+    def _drop_final(self, index: int) -> None:
+        del self._finals[index]
+        del self._final_uids[index]
+        del self._final_times[index]
+
     def clear_all(self) -> None:
         self._finals.clear()
+        self._final_uids.clear()
+        self._final_times.clear()
+        self._correction_pending.clear()
+        self._correction_before.clear()
         self._partial, self._partial_uid = "", -1
         self._fade_anim.stop()
         self._fade = 1.0
@@ -534,7 +618,7 @@ class TranscriptView(QTextEdit):
         if trim:
             # Drop oldest finals until the text fits in max_lines (keep at least one).
             while len(self._finals) > 1 and self._line_count() > self._max_lines:
-                self._finals.pop(0)
+                self._drop_final(0)
                 self.setHtml(self._html())
         bar = self.verticalScrollBar()
         bar.setValue(bar.maximum())
@@ -646,6 +730,7 @@ class OverlayGUI(QWidget):
     requestQuit = pyqtSignal()
     requestCopyLast = pyqtSignal()
     requestClear = pyqtSignal()
+    requestCorrectionUndo = pyqtSignal(object)
 
     def __init__(self, cfg: "UIConfig") -> None:
         if not QT_AVAILABLE:
@@ -655,6 +740,7 @@ class OverlayGUI(QWidget):
         self._state = "loading"
         self._mode = str(getattr(cfg, "start_mode", "overlay") or "overlay").lower()
         self._compact = False
+        self._correction_match: Any = None
         self._drag_offset: QPoint | None = None
         self._drag_moved = False
         self._icon_cache: dict[_RGB, QIcon] = {}
@@ -705,6 +791,13 @@ class OverlayGUI(QWidget):
         self._style_chip(self._latency_chip, GREY)
         header.addWidget(self._mode_badge)
         header.addWidget(self._latency_chip)
+        self._undo_correction = QPushButton("Undo", self)
+        self._undo_correction.setAccessibleName("Undo transcript correction")
+        self._undo_correction.setToolTip("Restore the previous and repeated transcript lines")
+        self._undo_correction.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._undo_correction.clicked.connect(self._request_correction_undo)
+        self._undo_correction.hide()
+        header.addWidget(self._undo_correction)
         root.addLayout(header)
 
         self._meter = LevelMeter(24, self)
@@ -803,7 +896,7 @@ class OverlayGUI(QWidget):
         if not getattr(ev, "is_final", False):
             self._view.set_partial(uid, text)
             return
-        self._view.commit_final(uid, text)
+        self._view.commit_final(uid, text, getattr(ev, "created_at", None))
         ms = float(getattr(ev, "time_to_text_ms", 0.0) or 0.0) or float(getattr(ev, "latency_ms", 0.0) or 0.0)
         if ms > 0 and text:
             self._latency_chip.setText(f"{ms:,.0f} ms" if ms < 10_000 else f"{ms / 1000:.1f} s")
@@ -818,6 +911,24 @@ class OverlayGUI(QWidget):
             if getattr(ev, "language", None):
                 tip.append(f"Language: {ev.language}")
             self._latency_chip.setToolTip("\n".join(tip))
+
+    @_guarded
+    def on_correction_applied(self, match: Any) -> None:
+        if self._view.apply_correction(match):
+            self._correction_match = match
+            self._undo_correction.show()
+
+    @_guarded
+    def on_correction_undone(self, match: Any) -> None:
+        self._view.undo_correction(match)
+        if self._correction_match is match:
+            self._correction_match = None
+            self._undo_correction.hide()
+
+    @_guarded
+    def _request_correction_undo(self, *_args: Any) -> None:
+        if self._correction_match is not None:
+            self.requestCorrectionUndo.emit(self._correction_match)
 
     @_guarded
     def on_level(self, rms: float) -> None:
