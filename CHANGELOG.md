@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.11 - 2026-12-17
+
+### Added
+- **Meeting transcripts:** enabling Meeting mode opens the full view and keeps every transcript
+  visible until Clear, without the normal history expiry.
+- **Global shortcuts:** assign a single key, including punctuation, as a shortcut.
+
+### Changed
+- **Live preview:** transcript previews now update every 0.25 s by default (previously 0.4 s).
+
+### Fixed
+- **Clear history:** Clear now removes meeting transcripts from the local history database as well
+  as the visible conversation.
+
 ## 0.1.10 - 2026-12-17
 
 ### Fixed

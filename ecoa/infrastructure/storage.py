@@ -147,7 +147,7 @@ class HistoryStore:
         return True
 
     # ------------------------------------------------------------------ API
-    def add(self, ev: TranscriptEvent, mode: str) -> int:
+    def add(self, ev: TranscriptEvent, mode: str, *, keep: bool = False) -> int:
         """Insert one final transcript. Returns the new row id, or -1 on failure."""
         with self._lock:
             if self._closed:
@@ -156,7 +156,7 @@ class HistoryStore:
             try:
                 cur = self._conn.execute(
                     "INSERT INTO history (created_at, text, language, mode, audio_s, latency_ms, rtf, kept)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         float(ev.created_at),
                         ev.text,
@@ -165,12 +165,17 @@ class HistoryStore:
                         float(ev.audio_s),
                         float(ev.latency_ms),
                         float(ev.rtf),
+                        int(keep),
                     ),
                 )
                 return int(cur.lastrowid or -1)
             except sqlite3.Error as exc:
                 log.error("failed to store transcript: %s", exc)
                 return -1
+
+    def clear_all(self) -> None:
+        """Permanently remove every transcript from history."""
+        self._exec("DELETE FROM history", ())
 
     def keep(self, created_at: float) -> None:
         """Mark the entry created at `created_at` as copied: it is never auto-deleted."""

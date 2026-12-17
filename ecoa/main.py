@@ -230,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
     gui.requestToggleListen.connect(orch.toggle_listen)
     gui.requestToggleMode.connect(orch.toggle_mode)
     gui.requestCopyLast.connect(orch.copy_last)
+    if hasattr(gui, "requestClear"):
+        gui.requestClear.connect(orch.clear_history)
     orch.store.purge_expired()                    # uncopied entries expire after 15 min
     purge_timer = QTimer(app)
     purge_timer.timeout.connect(lambda: _purge_history(orch, gui))

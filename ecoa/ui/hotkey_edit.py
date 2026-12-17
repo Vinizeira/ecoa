@@ -60,8 +60,10 @@ def qt_event_to_combo(modifiers: Any, key: int) -> str | None:
         name = chr(key).lower()
     elif Qt.Key.Key_0 <= key <= Qt.Key.Key_9:
         name = chr(key)
+    elif 0x21 <= key <= 0x7E:
+        name = chr(key).lower()
     else:
-        return None                      # modifier alone, or a key we do not support
+        return None                      # modifier alone, or a non-printable key we do not support
     return "+".join(mods + [name])
 
 

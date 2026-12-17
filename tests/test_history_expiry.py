@@ -49,6 +49,18 @@ def test_purge_expired_only_uncopied(tmp_path):
         assert s.search("solto") == []
 
 
+def test_meeting_history_stays_until_explicit_clear(tmp_path):
+    old = time.time() - EXPIRY_S - 5
+    with HistoryStore(tmp_path / "h.sqlite3") as s:
+        s.add(_ev("trecho da reunião", old), "overlay", keep=True)
+        assert s.purge_expired() == []
+        assert [r["text"] for r in s.recent()] == ["trecho da reunião"]
+
+        s.clear_all()
+        assert s.recent() == []
+        assert s.search("reunião") == []
+
+
 def test_ui_list_drops_purged_cards(app):
     from ecoa.ui.history import HistoryList
     h = HistoryList()
@@ -60,3 +72,16 @@ def test_ui_list_drops_purged_cards(app):
     h.remove_entries([100.0])
     assert h.finals == ["dois"] and len(h._cards) == 1
     assert keeps == [200.0]
+
+
+def test_meeting_ui_list_keeps_all_cards_until_clear(app, monkeypatch):
+    from ecoa.ui.history import HistoryList
+    monkeypatch.setattr(HistoryList, "MAX_CARDS", 1)
+    h = HistoryList()
+    h.retain_until_clear = True
+    h.commit_final(1, "um", "pt", 100.0)
+    h.commit_final(2, "dois", "pt", 200.0)
+
+    assert h.finals == ["um", "dois"]
+    h.clear_all()
+    assert h.finals == []

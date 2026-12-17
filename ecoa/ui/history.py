@@ -398,6 +398,7 @@ class HistoryList(SmoothScrollArea):
         self._query = ""
         self._partial: HistoryCard | None = None
         self._finals: list[str] = []
+        self.retain_until_clear = False
 
     # ------------------------------------------------------------------ API
     @property
@@ -461,12 +462,13 @@ class HistoryList(SmoothScrollArea):
         self._finals.append(text)
         if self._query:
             card.setVisible(self._query in text.lower())
-        while len(self._cards) > self.MAX_CARDS:
-            old = self._cards.pop(0)
-            self._finals.pop(0)
-            self._col.removeWidget(old)
-            old.hide()
-            old.deleteLater()
+        if not self.retain_until_clear:
+            while len(self._cards) > self.MAX_CARDS:
+                old = self._cards.pop(0)
+                self._finals.pop(0)
+                self._col.removeWidget(old)
+                old.hide()
+                old.deleteLater()
         if not had:
             self.contentChanged.emit(True)
 
