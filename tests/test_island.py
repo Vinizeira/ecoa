@@ -26,6 +26,7 @@ from ecoa.ui.windows import (  # noqa: E402
     ISLAND_MAX_W,
     ISLAND_MIN_W,
     FocusPill,
+    SHADOW,
     island_origin,
     island_position_origin,
 )
@@ -81,8 +82,14 @@ def test_island_shows_while_dictating_then_hides(app, ini, monkeypatch):
         assert ui.pill.hint.isVisibleTo(ui.pill)     # next dictation starts clean
 
         ui.hide()
+        assert _hidden(ui)
+        _state(ui, "loading")
+        assert not ui.pill.isVisible()              # hidden: loading alone never brings it back
         _state(ui, "listening")
-        assert not ui.pill.isVisible()              # "Ocultar o Ecoa" keeps the island off
+        assert ui.pill.isVisible()                  # ...but a hotkey that opens the mic must show it
+        assert not ui.isVisible()
+        _state(ui, "ready")
+        assert _hidden(ui)                          # and it goes away with the dictation
     finally:
         ui.pill.deleteLater()
         ui.dock.deleteLater()
@@ -151,10 +158,13 @@ def test_island_position_persists_and_uses_vertical_layout_on_sides(app, ini):
 
         pill.set_position("left")
         assert pill._vertical
-        assert pill.width() == 112
+        assert pill.width() == FocusPill.VERTICAL_WIDTH
         assert pill.pos() == island_position_origin(area, pill.width(), pill.height(), "left")
         assert ini().value("island/position") == "left"
-        assert pill.hint.isHidden()
+        assert not pill.hint.isHidden()
+        assert pill.btn_listen.parentWidget() is pill._actions_row
+        assert pill.btn_dock.parentWidget() is pill._actions_row
+        assert pill.btn_hide.parentWidget() is pill._actions_row
 
         pill.set_position("right")
         assert pill.pos() == island_position_origin(area, pill.width(), pill.height(), "right")
@@ -162,6 +172,10 @@ def test_island_position_persists_and_uses_vertical_layout_on_sides(app, ini):
         try:
             assert again._position == "right"
             assert again._vertical
+            again.set_position("bottom")
+            assert not again._vertical
+            assert again.width() == again.glass_width + 2 * SHADOW
+            assert again.height() == again.PEEK + again.HEIGHT + 2 * SHADOW + 2
         finally:
             again.deleteLater()
     finally:
