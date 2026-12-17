@@ -173,6 +173,13 @@ class PremiumUI(QObject):
         self._mode = str(getattr(cfg, "start_mode", "overlay") or "overlay").lower()
         view = str(self._settings.value("view", "focus") or "focus")
         self._view = view if view in VIEWS else "focus"
+        if self._prefs["meeting_mode"]:
+            previous = str(self._settings.value("meeting/previous_view", self._view) or self._view)
+            if previous not in VIEWS:
+                previous = self._view
+            self._settings.setValue("meeting/previous_view", previous)
+            self._view = "docked"
+            self._settings.setValue("view", self._view)
         self._visible = False
         self._dialog: SettingsDialog | None = None
         self._anims: list[QPropertyAnimation] = []
@@ -193,6 +200,7 @@ class PremiumUI(QObject):
 
         self.pill = FocusPill(self._settings)
         self.dock = DockedWindow(self._settings)
+        self.dock.history.retain_until_clear = bool(self._prefs["meeting_mode"])
         self.dock.set_native_backdrop(bool(self._prefs["native_backdrop"]))
         self.updates = UpdateController(self._settings, self)
         self._update_balloon = False
@@ -762,9 +770,23 @@ class PremiumUI(QObject):
     def _toggle_meeting_mode(self, checked: bool) -> None:
         self._prefs["meeting_mode"] = bool(checked)
         self._save_prefs()
+        self._set_meeting_view(bool(checked))
         self.requestSettings.emit({k: self._prefs.get(k) for k in PREF_KEYS})
         self.toast("Modo reunião ativado" if checked else "Modo reunião desativado",
                    "success" if checked else "info", 1800)
+
+    def _set_meeting_view(self, enabled: bool) -> None:
+        self.dock.history.retain_until_clear = enabled
+        if enabled:
+            if not self._settings.contains("meeting/previous_view"):
+                self._settings.setValue("meeting/previous_view", self._view)
+            self.set_view("docked")
+            self.show()
+            return
+        previous = str(self._settings.value("meeting/previous_view", "docked") or "docked")
+        self._settings.remove("meeting/previous_view")
+        if previous in VIEWS and self._view == "docked":
+            self.set_view(previous)
 
     def _refresh_menu(self) -> None:
         self._act_visible.setText(("Ocultar o Ecoa" if self._visible else "Mostrar o Ecoa")
@@ -942,8 +964,12 @@ class PremiumUI(QObject):
     def _on_settings_saved(self, values: Any) -> None:
         vals = dict(values)
         backdrop_changed = bool(vals.get("native_backdrop")) != bool(self._prefs.get("native_backdrop"))
+        meeting_mode_changed = ("meeting_mode" in vals and
+                                bool(vals["meeting_mode"]) != bool(self._prefs.get("meeting_mode")))
         self._prefs.update(vals)
         self._save_prefs()
+        if meeting_mode_changed:
+            self._set_meeting_view(bool(self._prefs["meeting_mode"]))
         self.pill.set_position(str(self._prefs["island_position"]))
         apply_theme(self._theme_from(self._prefs))
         self._sync_hotkey_hints()
