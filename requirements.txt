@@ -13,3 +13,4 @@ keyring>=25                 # stores the Anthropic API key in Windows Credential
 # Optional NVIDIA GPU (~20x faster: ~0.1 s previews vs ~2.3 s on CPU with "small").
 # The app registers these wheels' DLL folders itself, no system CUDA install needed:
 #   pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+comtypes>=1.4.8            # Windows UI Automation (meeting speaker name reading)
