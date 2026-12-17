@@ -18,6 +18,18 @@ def test_config_store_persists_settings_and_resolves_database_path(tmp_path) -> 
     assert "history_db" not in json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
 
 
+def test_meeting_mode_setting_is_persisted_off_by_default(tmp_path) -> None:
+    store = ConfigStore(tmp_path)
+    config = store.load()
+
+    assert config.ui.meeting_mode is False
+    config.ui.meeting_mode = True
+    store.save(config)
+
+    loaded = store.load()
+    assert loaded.ui.meeting_mode is True
+
+
 def test_environment_values_override_json_and_legacy_names_are_fallbacks(
     tmp_path, monkeypatch
 ) -> None:
