@@ -94,10 +94,29 @@ def test_each_hotkey_can_be_changed_and_saved(app, name):
     assert saved and saved[0][name] == combo
 
 
+def test_single_key_hotkey_can_be_recorded_and_saved(app):
+    dlg = SettingsDialog({}, None, has_gpu=False)
+    record(dlg._hotkey_fields["toggle_visibility"], Qt.Key.Key_F8, Qt.KeyboardModifier.NoModifier)
+    assert dlg.hotkey_values()["toggle_visibility"] == "<f8>"
+    assert dlg._validate() is None and dlg.btn_save.isEnabled()
+    assert "enquanto você digita" in dlg._hotkey_notes["toggle_visibility"].text()
+
+
+@pytest.mark.parametrize("key,combo", [
+    (Qt.Key.Key_Comma, ","),
+    (Qt.Key.Key_Plus, "+"),
+])
+def test_punctuation_key_can_be_recorded(app, key, combo):
+    dlg = SettingsDialog({}, None, has_gpu=False)
+    record(dlg._hotkey_fields["toggle_visibility"], key, Qt.KeyboardModifier.NoModifier)
+    assert dlg.hotkey_values()["toggle_visibility"] == combo
+    assert dlg._validate() is None
+
+
 def test_unsupported_key_says_so_and_keeps_recording(app):
     f = HotkeyField("<ctrl>+<alt>+e", "<ctrl>+<alt>+e")
     f.start_recording()
-    QTest.keyClick(f, Qt.Key.Key_Comma, CTRL | ALT)
+    QTest.keyClick(f, Qt.Key.Key_unknown)
     assert f._recording and "não suportada" in f.text()
     QTest.keyClick(f, Qt.Key.Key_Control)                    # a bare modifier is not an error
     QTest.keyClick(f, Qt.Key.Key_J, CTRL | ALT)
@@ -132,6 +151,13 @@ def test_reload_registers_new_combo_and_releases_old(manager):
     press(manager, "<ctrl>+<alt>+e")
     assert manager.fired == []                                # old combo is gone
     press(manager, "<ctrl>+<alt>+k")
+    assert manager.fired == ["toggle_visibility"]
+
+
+def test_single_key_hotkey_triggers_global_action(manager):
+    manager.cfg.toggle_visibility = "<f8>"
+    manager.reload()
+    press(manager, "<f8>")
     assert manager.fired == ["toggle_visibility"]
 
 

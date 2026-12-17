@@ -30,3 +30,19 @@ def test_thought_pause_under_three_seconds_keeps_one_utterance() -> None:
     assert len(finals) == 1
     assert finals[0].duration_s > 1.0
     assert finals[0].utterance_id == outputs[0].utterance_id
+
+
+def test_default_live_preview_starts_before_400ms() -> None:
+    cfg = AudioConfig(vad_backend="energy", min_speech_ms=100, pre_roll_ms=0)
+    sample_count = frame_samples(cfg)
+    phase = np.arange(sample_count, dtype=np.float32) / cfg.sample_rate
+    voiced = (0.25 * np.sin(2 * np.pi * 440 * phase)).astype(np.float32)
+    segmenter = Segmenter(cfg, queue.Queue(), queue.Queue(), VoiceActivityDetector(cfg))
+
+    for _ in range(12):  # 360 ms of speech
+        segmenter.process_frame(voiced)
+
+    outputs = []
+    while not segmenter.out.empty():
+        outputs.append(segmenter.out.get_nowait())
+    assert any(not segment.is_final for segment in outputs)

@@ -171,6 +171,11 @@ class Orchestrator:
             except Exception:  # shutdown must always complete
                 log.exception("error during shutdown (%s)", getattr(fn, "__qualname__", fn))
 
+    def clear_history(self) -> None:
+        """Clear persisted transcript history in response to the UI's Clear action."""
+        self.store.clear_all()
+        log.info("transcript history cleared")
+
     # ================================================================ status helpers
     def _model_label(self) -> str:
         t = self.transcriber
@@ -727,7 +732,7 @@ class Orchestrator:
         self._last_final_at = ev.created_at
         self._touch()
         try:
-            self.store.add(ev, self.mode)
+            self.store.add(ev, self.mode, keep=bool(self.cfg.ui.meeting_mode))
         except Exception:
             log.exception("could not save history")
         log.info("final (%.0f ms ttt, rtf %.2f): %s", ev.time_to_text_ms, ev.rtf, ev.text)
