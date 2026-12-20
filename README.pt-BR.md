@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/faster--whisper-CTranslate2-orange?style=for-the-badge" alt="faster-whisper" />
   <img src="https://img.shields.io/badge/sherpa--onnx-Modelos-5C6BC0?style=for-the-badge" alt="sherpa-onnx" />
   <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6?style=for-the-badge" alt="Windows" />
-  <img src="https://img.shields.io/badge/Vers%C3%A3o-0.2.0-8A2BE2?style=for-the-badge" alt="Versão 0.2.0" />
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-0.2.1-8A2BE2?style=for-the-badge" alt="Versão 0.2.1" />
   <img src="https://img.shields.io/badge/Licen%C3%A7a-GPL%20v3-blue?style=for-the-badge" alt="Licença: GPL v3" />
   <img src="https://img.shields.io/badge/Status-Em%20desenvolvimento-yellow?style=for-the-badge" alt="Status: em desenvolvimento" />
 </p>
