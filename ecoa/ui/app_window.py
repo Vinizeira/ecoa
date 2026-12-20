@@ -61,7 +61,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from ecoa.infrastructure.hotkeys import format_combo
 
 from .theme import ASSETS_DIR, DEFAULT_ACCENT, MOTION, THEMES, Theme, apply_theme, current_theme, to_hex
-from .ui_components import QT_AVAILABLE, guarded, require_qt, rms_to_level
+from .ui_components import QT_AVAILABLE, guarded, install_button_motion, require_qt, rms_to_level
 from .windows import (
     ANCHOR_LABELS,
     ANCHORS,
@@ -204,6 +204,7 @@ class PremiumUI(QObject):
         self.model_downloads.finished.connect(self._on_model_download_finished)
 
         apply_theme(self._theme_from(self._prefs))
+        install_button_motion()      # before any window is built, so every QPushButton gets it
 
         self.pill = FocusPill(self._settings)
         self.dock = DockedWindow(self._settings)

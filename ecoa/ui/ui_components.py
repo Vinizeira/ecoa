@@ -52,6 +52,7 @@ try:
         QByteArray,
         QEasingCurve,
         QEvent,
+        QObject,
         QPointF,
         QRectF,
         QSize,
@@ -78,7 +79,15 @@ try:
         QTextDocument,
     )
     from PyQt6.QtSvg import QSvgRenderer
-    from PyQt6.QtWidgets import QAbstractButton, QGraphicsDropShadowEffect, QSizePolicy, QWidget
+    from PyQt6.QtWidgets import (
+        QAbstractButton,
+        QApplication,
+        QGraphicsDropShadowEffect,
+        QGraphicsEffect,
+        QPushButton,
+        QSizePolicy,
+        QWidget,
+    )
 
     QT_AVAILABLE = True
     _QT_IMPORT_ERROR: Exception | None = None
@@ -91,6 +100,12 @@ except ImportError as _exc:  # pragma: no cover - depends on the environment
         pass
 
     class QAbstractButton(QWidget):  # type: ignore[no-redef]
+        pass
+
+    class QObject:  # type: ignore[no-redef]
+        pass
+
+    class QGraphicsEffect(QObject):  # type: ignore[no-redef]
         pass
 
     def pyqtSignal(*_a: Any, **_k: Any) -> Any:  # type: ignore[no-redef]
@@ -133,6 +148,32 @@ def smooth_step(current: float, target: float, dt: float, attack_s: float, relea
 def ease_out_cubic(t: float) -> float:
     t = max(0.0, min(1.0, t))
     return 1.0 - (1.0 - t) ** 3
+
+
+# Springs (motion/popmotion style): (stiffness, damping) for unit mass.
+SPRING_PRESS = (1600.0, 80.0)     # critically damped (zeta 1.0): ~100 ms squash, no bounce
+SPRING_RELEASE = (700.0, 32.0)    # zeta ~0.6: ~8 % overshoot of the travel, settles in ~225 ms
+
+
+def spring_step(x: float, v: float, target: float, k: float, c: float, dt: float) -> tuple[float, float]:
+    """One semi-implicit Euler step of a damped spring; keeps velocity, so retargeting never jumps."""
+    v += (-k * (x - target) - c * v) * dt
+    return x + v * dt, v
+
+
+@functools.lru_cache(maxsize=1)
+def reduced_motion() -> bool:
+    """True when Windows "Show animations in Windows" (client-area animation) is off."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        on = ctypes.c_int(1)
+        ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)  # SPI_GETCLIENTAREAANIMATION
+        return not on.value
+    except Exception:  # noqa: BLE001 - unknown means animate
+        return False
 
 
 def ease_in_out_sine(t: float) -> float:
@@ -724,6 +765,187 @@ class StatusDot(QWidget):
         p.end()
 
 
+# =========================================================================== button motion
+class Spring(QObject):
+    """Interruptible spring driver: ``to`` retargets from the current value *and* velocity."""
+
+    REST = 5e-4
+
+    def __init__(self, parent: "QObject", value: float, on_value: Callable[[float], None]) -> None:
+        super().__init__(parent)
+        self.value = self.target = float(value)
+        self.velocity = 0.0
+        self._params = SPRING_RELEASE
+        self._on_value = on_value
+        self._last = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._tick)
+
+    def to(self, target: float, params: tuple[float, float]) -> None:
+        self.target, self._params = float(target), params
+        self._run()
+
+    def kick(self, velocity: float) -> None:
+        """Nudge without moving the target (toggle settle)."""
+        self.velocity += velocity
+        self._params = SPRING_RELEASE
+        self._run()
+
+    def snap(self, value: float) -> None:
+        self._timer.stop()
+        self.value = self.target = float(value)
+        self.velocity = 0.0
+        self._on_value(self.value)
+
+    def _run(self) -> None:
+        if reduced_motion():
+            self.snap(self.target)
+        elif not self._timer.isActive():
+            self._last = time.monotonic()
+            self._timer.start()
+
+    @guarded
+    def _tick(self) -> None:
+        now = time.monotonic()
+        dt, self._last = min(0.05, now - self._last), now
+        n = max(1, math.ceil(dt / 0.004))      # 4 ms substeps: Euler stays stable for stiff springs
+        x, v = self.value, self.velocity
+        for _ in range(n):
+            x, v = spring_step(x, v, self.target, *self._params, dt / n)
+        if abs(x - self.target) < self.REST and abs(v) < self.REST * 20:
+            self._timer.stop()
+            x, v = self.target, 0.0
+        self.value, self.velocity = x, v
+        self._on_value(x)
+
+
+class _MotionEffect(QGraphicsEffect):
+    """Draws the button scaled about its centre and lifted; geometry and layout never change."""
+
+    def __init__(self, parent: "QWidget") -> None:
+        super().__init__(parent)
+        self.scale = 1.0
+        self.lift = 0.0
+
+    def boundingRectFor(self, rect: "QRectF") -> "QRectF":  # noqa: N802 - room for lift/overshoot
+        return rect.adjusted(-2, -3, 2, 2)
+
+    def draw(self, painter: "QPainter") -> None:
+        try:
+            pix, offset = self.sourcePixmap(Qt.CoordinateSystem.LogicalCoordinates,
+                                            QGraphicsEffect.PixmapPadMode.NoPad)
+            c = self.sourceBoundingRect(Qt.CoordinateSystem.LogicalCoordinates).center()
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.translate(c.x(), c.y() + self.lift)
+            painter.scale(self.scale, self.scale)
+            painter.translate(-c.x(), -c.y())
+            painter.drawPixmap(offset, pix)
+            painter.restore()
+        except Exception:  # noqa: BLE001 - never abort the paint
+            log.exception("ui: button motion draw failed")
+
+
+class ButtonMotion(QObject):
+    """Press squash (96 %), spring release with light overshoot, 1 px hover lift, toggle settle.
+
+    The graphics effect is enabled only while the button is off rest (moving or hovered),
+    like IconButton's glow, so idle buttons render normally.
+    """
+
+    PRESS_SCALE = 0.96
+    HOVER_LIFT = -1.0       # px
+    TOGGLE_KICK = -0.8      # scale units / s; dips to ~98 % and springs back
+
+    def __init__(self, button: "QPushButton") -> None:
+        super().__init__(button)
+        self._btn = button
+        self._fx = _MotionEffect(button)
+        self._fx.setEnabled(False)
+        button.setGraphicsEffect(self._fx)
+        self._spring = Spring(self, 1.0, self._on_scale)
+        self._hover = QVariantAnimation(self)
+        self._hover.setDuration(MOTION["fast"])
+        self._hover.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._hover.valueChanged.connect(self._on_lift)
+        button.pressed.connect(self._pressed)
+        button.released.connect(self._released)
+        button.toggled.connect(self._toggled)
+        button.installEventFilter(self)
+
+    def _pressed(self) -> None:
+        self._spring.to(self.PRESS_SCALE, SPRING_PRESS)
+
+    def _released(self) -> None:
+        self._spring.to(1.0, SPRING_RELEASE)
+
+    def _toggled(self, _checked: bool) -> None:
+        if self._btn.isVisible() and self._btn.isEnabled():
+            self._spring.kick(self.TOGGLE_KICK)
+
+    def _lift_to(self, end: float) -> None:
+        if reduced_motion():
+            self._on_lift(end)
+            return
+        self._hover.stop()
+        self._hover.setStartValue(float(self._fx.lift))    # interruptible: from where it is now
+        self._hover.setEndValue(float(end))
+        self._hover.start()
+
+    @guarded
+    def _on_scale(self, v: float) -> None:
+        self._fx.scale = v
+        self._sync()
+
+    @guarded
+    def _on_lift(self, v: Any) -> None:
+        self._fx.lift = float(v)
+        self._sync()
+
+    def _sync(self) -> None:
+        moving = abs(self._fx.scale - 1.0) > 1e-4 or abs(self._fx.lift) > 0.01
+        self._fx.setEnabled(moving)
+        self._fx.update()
+
+    @guarded
+    def eventFilter(self, obj: Any, event: Any) -> bool:  # noqa: N802
+        t = event.type()
+        if t == QEvent.Type.Enter and self._btn.isEnabled():
+            self._lift_to(self.HOVER_LIFT)
+        elif t == QEvent.Type.Leave:
+            self._lift_to(0.0)
+        elif t == QEvent.Type.EnabledChange and not self._btn.isEnabled():
+            self._hover.stop()
+            self._fx.lift = 0.0
+            self._spring.snap(1.0)      # disabled buttons do not move
+        return False
+
+
+class _MotionInstaller(QObject):
+    @guarded
+    def eventFilter(self, obj: Any, event: Any) -> bool:  # noqa: N802
+        # Polish arrives once per widget, before its first show.
+        if event.type() == QEvent.Type.Polish and isinstance(obj, QPushButton) and obj.graphicsEffect() is None:
+            ButtonMotion(obj)
+        return False
+
+
+_installer: "_MotionInstaller | None" = None
+
+
+def install_button_motion(app: "QApplication | None" = None) -> None:
+    """Give every QPushButton created from now on :class:`ButtonMotion` (idempotent)."""
+    global _installer
+    if _installer is not None or not QT_AVAILABLE or reduced_motion():
+        return
+    app = app or QApplication.instance()
+    if app is None:
+        return
+    _installer = _MotionInstaller(app)
+    app.installEventFilter(_installer)
+
+
 # =========================================================================== IconButton
 class IconButton(QAbstractButton):
     """Round icon button rendering inline SVG via QSvgRenderer.
@@ -735,7 +957,8 @@ class IconButton(QAbstractButton):
     * checkable buttons show the accent tint while checked.
 
     Transitions: hover cross-fades icon colour and background over 160 ms; press
-    scales to 94 % over 90 ms; a QGraphicsDropShadowEffect glow (accent-coloured)
+    scales to 94 % on a stiff spring and release springs back with a light overshoot
+    (:data:`SPRING_PRESS` / :data:`SPRING_RELEASE`); a QGraphicsDropShadowEffect glow (accent-coloured)
     grows with hover. The effect is disabled while not hovered so idle buttons do
     not pay the offscreen render cost.
     """
@@ -761,12 +984,9 @@ class IconButton(QAbstractButton):
         self._hover_anim.setDuration(MOTION["fast"])
         self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._hover_anim.valueChanged.connect(self._on_hover_value)
-        self._press_anim = QVariantAnimation(self)
-        self._press_anim.setDuration(MOTION["instant"])
-        self._press_anim.setEasingCurve(QEasingCurve.Type.OutQuad)
-        self._press_anim.valueChanged.connect(self._on_press_value)
-        self.pressed.connect(lambda: self._animate(self._press_anim, self._press, 1.0))
-        self.released.connect(lambda: self._animate(self._press_anim, self._press, 0.0))
+        self._press_spring = Spring(self, 0.0, self._on_press_value)
+        self.pressed.connect(lambda: self._press_spring.to(1.0, SPRING_PRESS))
+        self.released.connect(lambda: self._press_spring.to(0.0, SPRING_RELEASE))
 
         self._shadow = QGraphicsDropShadowEffect(self)
         self._shadow.setOffset(0, 2)
@@ -869,7 +1089,7 @@ class IconButton(QAbstractButton):
             bg_alpha = 0.0
             if enabled:
                 bg = th.rgba("hover_bg")
-                bg_alpha = bg[3] * self._hover + th.rgba("pressed_bg")[3] * self._press
+                bg_alpha = bg[3] * self._hover + th.rgba("pressed_bg")[3] * max(0.0, self._press)
                 if checked:
                     bg = th.rgba("accent_soft")
                     bg_alpha = bg[3] + 30 * self._hover
