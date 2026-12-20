@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import random
 import time
 from pathlib import Path
 from typing import Any
@@ -33,11 +34,14 @@ log = logging.getLogger(__name__)
 
 MASCOT_STATES = ("idle", "listening", "speaking", "processing", "success", "error",
                  "sleeping", "waving", "peek", "hanging",
-                 # v3 reactions (art in assets/mascot; wiring to events still pending)
+                 # v3 reactions: one-shots via MascotView.react (wink has no clean hook yet)
                  "blink", "celebrate", "laugh", "shy", "cool", "love", "surprised", "confused", "wink")
 
 SLEEP_AFTER_S = 60.0
 SUCCESS_FOR_MS = 1200
+REACTION_MS = 900
+BLINK_MS = 150
+BLINK_EVERY_MS = (4000, 7000)
 BOB_PX = 2.5
 BOB_PERIOD_S = 3.0
 FADE_MS = 200
@@ -184,7 +188,7 @@ class MascotView(QWidget):
     """Square widget that shows the mascot for a state (see module docstring)."""
 
     def __init__(self, size: int = 96, parent: "QWidget | None" = None, *, bob: bool = True,
-                 idle_pose: str = "idle", halo: bool = False) -> None:
+                 idle_pose: str = "idle", halo: bool = False, interactive: bool = False) -> None:
         require_qt()
         super().__init__(parent)
         self._size = int(size)
@@ -198,11 +202,13 @@ class MascotView(QWidget):
         self._t0 = time.monotonic()
         self._asleep = False
         self._app_state = "ready"
-        self._success = False
+        self._reaction = ""                   # one-shot pose shown over the base pose ("" = none)
+        self._cool = False                     # GPU transcription: idle pose wears sunglasses
         self._renderers: dict[str, Any] = {}   # state -> QSvgRenderer | QPixmap | None
         self._cache: dict[tuple[str, int, float], "QPixmap"] = {}
         self.setFixedSize(self._size, self._size)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        # interactive: hover -> shy, click -> laugh (events still reach the parent, e.g. drags)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not interactive)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
         self._anim = QVariantAnimation(self)
@@ -218,10 +224,12 @@ class MascotView(QWidget):
         self._sleep_timer.setSingleShot(True)
         self._sleep_timer.setInterval(int(SLEEP_AFTER_S * 1000))
         self._sleep_timer.timeout.connect(self._fall_asleep)
-        self._success_timer = QTimer(self)
-        self._success_timer.setSingleShot(True)
-        self._success_timer.setInterval(SUCCESS_FOR_MS)
-        self._success_timer.timeout.connect(self._end_success)
+        self._reaction_timer = QTimer(self)
+        self._reaction_timer.setSingleShot(True)
+        self._reaction_timer.timeout.connect(self._end_reaction)
+        self._blink_timer = QTimer(self)
+        self._blink_timer.setSingleShot(True)
+        self._blink_timer.timeout.connect(self._blink)
         subscribe_weak(self._on_theme)
 
     # ------------------------------------------------------------------ API
@@ -241,7 +249,7 @@ class MascotView(QWidget):
         self._prev, self._state = self._state, state
         self._fade = 0.0
         self._anim.stop()
-        if self.isVisible():
+        if self.isVisible() and "blink" not in (state, self._prev):   # a 150 ms blink must snap
             self._anim.start()
         else:
             self._fade = 1.0
@@ -251,10 +259,11 @@ class MascotView(QWidget):
     @guarded
     def apply_app_state(self, app_state: str) -> None:
         """Feed the AppState key; handles the 60 s sleep timer."""
+        was = self._app_state
         self._app_state = str(app_state).lower()
         if self._app_state in ("listening", "speaking"):      # never keep a happy flash over listening
-            self._success = False
-            self._success_timer.stop()
+            self._reaction = ""
+            self._reaction_timer.stop()
         if self._app_state == "ready":
             if self.isVisible() and not self._asleep:
                 self._sleep_timer.start()
@@ -262,14 +271,40 @@ class MascotView(QWidget):
             self._sleep_timer.stop()
             self._asleep = False
         self._refresh()
+        if self._app_state == "listening" and was not in ("listening", "speaking", "processing"):
+            self.react("surprised")
 
     @guarded
     def celebrate(self) -> None:
         """A final transcript arrived: ``success`` for 1.2 s, then back to the mapped state."""
-        self._success = True
+        self.react("success", SUCCESS_FOR_MS)
+
+    @guarded
+    def react(self, pose: str, ms: int = REACTION_MS) -> None:
+        """Show ``pose`` over the base pose for ``ms`` (0 = until :meth:`end_reaction`), then go back.
+
+        Never shown over ``error``; entering listening clears it, so it can't stick there either."""
+        self._reaction = pose
         self._asleep = False
-        self._success_timer.start()
+        if ms:
+            self._reaction_timer.start(int(ms))
+        else:
+            self._reaction_timer.stop()
         self._refresh()
+
+    @guarded
+    def end_reaction(self, pose: str) -> None:
+        """End a held reaction (e.g. ``shy`` on hover leave) if it is still the one showing."""
+        if self._reaction == pose:
+            self._reaction_timer.stop()
+            self._end_reaction()
+
+    @guarded
+    def set_gpu(self, on: bool) -> None:
+        """Transcribing on the GPU: the plain idle pose becomes ``cool``."""
+        if on != self._cool:
+            self._cool = on
+            self._refresh()
 
     @guarded
     def set_standby(self, standby: bool) -> None:
@@ -279,8 +314,12 @@ class MascotView(QWidget):
             self._refresh()
 
     def _refresh(self) -> None:
-        state = mascot_state_for(self._app_state, asleep=self._asleep or self._standby, success=self._success)
-        self.set_state(self._idle_pose if state == "idle" else state)
+        state = mascot_state_for(self._app_state, asleep=self._asleep or self._standby)
+        if state == "idle":
+            state = "cool" if self._cool and self._idle_pose == "idle" else self._idle_pose
+        if self._reaction and self._app_state != "error":
+            state = self._reaction
+        self.set_state(state)
 
     @guarded
     def _fall_asleep(self) -> None:
@@ -289,11 +328,17 @@ class MascotView(QWidget):
             self._refresh()
 
     @guarded
-    def _end_success(self) -> None:
-        self._success = False
+    def _end_reaction(self) -> None:
+        ended, self._reaction = self._reaction, ""
         self._refresh()
-        if self._app_state == "ready" and self.isVisible():
+        if self._app_state == "ready" and self.isVisible() and ended != "blink":   # blinks don't delay sleep
             self._sleep_timer.start()
+
+    @guarded
+    def _blink(self) -> None:
+        if self._state == "idle" and not self._reaction:   # only the plain idle pose has a matching blink
+            self.react("blink", BLINK_MS)
+        self._blink_timer.start(random.randint(*BLINK_EVERY_MS))
 
     # ------------------------------------------------------------------ rendering
     def _source(self, state: str) -> Any:
@@ -382,7 +427,8 @@ class MascotView(QWidget):
     def showEvent(self, event: Any) -> None:  # noqa: N802
         super().showEvent(event)
         self._sync_timer()
-        if self._app_state == "ready" and not self._asleep and not self._success:
+        self._blink_timer.start(random.randint(*BLINK_EVERY_MS))
+        if self._app_state == "ready" and not self._asleep and not self._reaction:
             self._sleep_timer.start()
 
     @guarded
@@ -390,8 +436,24 @@ class MascotView(QWidget):
         super().hideEvent(event)
         self._timer.stop()
         self._sleep_timer.stop()
+        self._blink_timer.stop()
         self._anim.stop()
         self._fade = 1.0
+
+    @guarded
+    def enterEvent(self, event: Any) -> None:  # noqa: N802
+        super().enterEvent(event)
+        self.react("shy", 0)
+
+    @guarded
+    def leaveEvent(self, event: Any) -> None:  # noqa: N802
+        super().leaveEvent(event)
+        self.end_reaction("shy")
+
+    @guarded
+    def mousePressEvent(self, event: Any) -> None:  # noqa: N802
+        self.react("laugh")
+        super().mousePressEvent(event)                  # ignored -> the parent still gets it (drag)
 
     @guarded
     def paintEvent(self, _event: Any) -> None:  # noqa: N802
