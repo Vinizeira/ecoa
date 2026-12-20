@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/faster--whisper-CTranslate2-orange?style=for-the-badge" alt="faster-whisper" />
   <img src="https://img.shields.io/badge/sherpa--onnx-Models-5C6BC0?style=for-the-badge" alt="sherpa-onnx" />
   <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6?style=for-the-badge" alt="Windows" />
-  <img src="https://img.shields.io/badge/Version-0.1.12-8A2BE2?style=for-the-badge" alt="Version 0.1.12" />
+  <img src="https://img.shields.io/badge/Version-0.2.0-8A2BE2?style=for-the-badge" alt="Version 0.2.0" />
   <img src="https://img.shields.io/badge/License-GPL%20v3-blue?style=for-the-badge" alt="License: GPL v3" />
   <img src="https://img.shields.io/badge/Status-In%20Development-yellow?style=for-the-badge" alt="Status: In Development" />
 </p>
@@ -56,7 +56,7 @@ All audio and dictation data stay on the PC. History and configuration are store
 - 🗣️ **Vocabulary and fillers:** add custom words or corrections, remove common filler words, and optionally use the active window title as a transcription hint.
 - **Sentence corrections:** optionally enable repetition detection in Words settings; repeat the corrected sentence naturally, and Ecoa replaces a high-confidence match in transcript history with an Undo action. Ambiguous repeats stay as separate entries, and typing mode keeps both utterances.
 - **Writing profiles and templates:** choose a writing profile and manage reusable, multi-line templates locally in Settings.
-- **Meeting notes:** request a confirmed text-only summary or export the transcript to local TXT/Markdown with timestamps and speaker labels.
+- **Meeting notes:** request a confirmed text-only summary or export the transcript to local TXT/Markdown or SRT subtitles with timestamps and speaker labels.
 - **Review and performance:** low-confidence transcripts are marked for review, and local inference time and real-time factor are shown with each final.
 - **Pill placement:** change the pill position from its context and quick menus, with the selected edge shown and saved immediately.
 - ✨ **Live transcription:** WebRTC VAD or an energy fallback segments speech and emits partial previews before final transcripts.

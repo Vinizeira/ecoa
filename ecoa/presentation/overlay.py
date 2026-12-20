@@ -37,6 +37,8 @@ import sys
 import time
 from typing import TYPE_CHECKING, Any, Callable
 
+from ecoa.infrastructure.speech_out import SpeechOut
+
 if TYPE_CHECKING:  # type hints only: keeps this module importable without numpy
     from ecoa.application.settings import UIConfig
     from ecoa.application.contracts import StatusEvent, TranscriptEvent
@@ -737,8 +739,9 @@ class OverlayGUI(QWidget):
             raise RuntimeError(f"PyQt6 is required for the overlay GUI: {_QT_IMPORT_ERROR}")
         super().__init__(None)
         self.cfg = cfg
+        self._speech = SpeechOut()
         self._state = "loading"
-        self._mode = str(getattr(cfg, "start_mode", "overlay") or "overlay").lower()
+        self._mode = str(getattr(cfg, "start_mode", "typing") or "typing").lower()
         self._compact = False
         self._correction_match: Any = None
         self._drag_offset: QPoint | None = None
@@ -844,6 +847,8 @@ class OverlayGUI(QWidget):
         self._act_compact.triggered.connect(lambda checked=False: self.set_compact(bool(checked)))
         self._act_copy = QAction("Copy last", self)
         self._act_copy.triggered.connect(lambda *_: self.requestCopyLast.emit())
+        self._act_read = QAction("Ler em voz alta", self)
+        self._act_read.triggered.connect(lambda *_: self.read_aloud())
         self._act_clear = QAction("Clear", self)
         self._act_clear.triggered.connect(lambda *_: self._on_clear())
         self._act_quit = QAction("Quit Ecoa", self)
@@ -858,14 +863,14 @@ class OverlayGUI(QWidget):
         )
         self._context_menu = QMenu(self)
         self._context_menu.setStyleSheet(menu_style)
-        for act in (self._act_listen, self._act_mode, None, self._act_compact, self._act_copy,
+        for act in (self._act_listen, self._act_mode, None, self._act_compact, self._act_copy, self._act_read,
                     self._act_clear, self._act_visible, None, self._act_quit):
             self._context_menu.addSeparator() if act is None else self._context_menu.addAction(act)
         self._context_menu.aboutToShow.connect(self._refresh_actions)
 
         self._tray_menu = QMenu()
         self._tray_menu.setStyleSheet(menu_style)
-        for act in (self._act_listen, self._act_mode, self._act_visible, None, self._act_copy,
+        for act in (self._act_listen, self._act_mode, self._act_visible, None, self._act_copy, self._act_read,
                     self._act_clear, None, self._act_quit):
             self._tray_menu.addSeparator() if act is None else self._tray_menu.addAction(act)
         self._tray_menu.aboutToShow.connect(self._refresh_actions)
@@ -985,6 +990,10 @@ class OverlayGUI(QWidget):
             self.move(old.center().x() - self.width() // 2, old.bottom() - self.height() + 1)
             self._save_position()
         self._settings.setValue("compact", self._compact)
+
+    def read_aloud(self) -> None:
+        """Speak the last final text (toggle: a second call stops the voice)."""
+        self._speech.toggle(self.last_text)
 
     @property
     def last_text(self) -> str:

@@ -96,8 +96,8 @@ class KeycapRow(QWidget):
 # --------------------------------------------------------------------------- copy per state
 #: key -> (title, help line, button text or "" for none)
 _COPY: dict[str, tuple[str, str, str]] = {
-    "loading": ("Carregando o modelo…", "Só um instante: a primeira vez pode demorar mais.", ""),
-    "ready": ("Pronto quando você estiver", "Toque em começar e fale naturalmente — o texto aparece aqui.",
+    "loading": ("Preparando o Eco", "Só um instante: a primeira vez pode demorar mais.", ""),
+    "ready": ("Pronto quando você estiver", "Aperte o atalho e fale. O texto aparece aqui.",
               "Começar a ouvir"),
     "ready_unloaded": ("Pronto quando você estiver",
                        "O modelo carrega assim que você começar a ouvir.", "Começar a ouvir"),
@@ -107,7 +107,11 @@ _COPY: dict[str, tuple[str, str, str]] = {
                  "Pausar"),
     "processing": ("Transcrevendo…", "Quase lá.", ""),
     "error": ("Algo deu errado", "", "Tentar de novo"),
+    "error_mic": ("Não achei seu microfone",
+                  "Confira se ele está conectado e liberado nas configurações de privacidade do Windows.",
+                  "Tentar de novo"),
 }
+_MIC_ERROR_HINT = "microfone"   # the orchestrator's audio errors all name the microphone
 
 
 class EmptyState(QWidget):
@@ -173,7 +177,7 @@ class EmptyState(QWidget):
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(qcolor(current_theme().rgba("on_accent")))
+        p.setBrush(qcolor(current_theme().rgba("on_primary")))
         p.drawEllipse(QPointF(12, 12), 6, 6)
         p.end()
         self._rec_icon = QIcon(pm)
@@ -192,8 +196,10 @@ class EmptyState(QWidget):
         title, help_text, button = _COPY.get(copy_key, _COPY["ready"])
         if key == "loading":
             pct = f" ({int(max(0.0, min(1.0, progress)) * 100)}%)" if progress is not None else ""
-            title = f"Carregando o modelo…{pct}"
-        if key == "error":
+            title = f"{title}{pct}"
+        if key == "error" and _MIC_ERROR_HINT in message.lower():
+            title, help_text, button = _COPY["error_mic"]
+        elif key == "error":
             help_text = message or "Verifique o microfone e tente de novo."     # shown once, here
         self._state = key
         self.title.setText(title)

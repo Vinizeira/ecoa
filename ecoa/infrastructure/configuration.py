@@ -7,6 +7,7 @@ from dataclasses import asdict, fields
 from pathlib import Path
 
 from ecoa.application.settings import AppConfig, AudioConfig, HotkeyConfig
+from ecoa.infrastructure.hotkeys import canonical_combo
 from ecoa.infrastructure.paths import APP_DIR
 
 _SECTIONS = ("audio", "model", "ui", "hotkeys", "text")
@@ -43,11 +44,19 @@ class ConfigStore:
     def _migrate(cfg: AppConfig) -> None:
         if cfg.hotkeys.toggle_visibility == "<ctrl>+<alt>+h":
             cfg.hotkeys.toggle_visibility = HotkeyConfig().toggle_visibility
-        # Older saved defaults finalized every 500-700 ms pause, breaking thought continuations.
-        if cfg.audio.silence_to_end_ms in (500, 700):
+        # 500-700 ms split thought pauses; 3000 (0.1.8-0.1.12) waited too long before typing on CPU.
+        if cfg.audio.silence_to_end_ms in (500, 700, 3_000):
             cfg.audio.silence_to_end_ms = AudioConfig().silence_to_end_ms
         if cfg.audio.partial_interval_s in (0.4, 1.0):
             cfg.audio.partial_interval_s = AudioConfig().partial_interval_s
+        # 5 was the saved default before the device-aware 0 (beam 2 on CPU, 5 on CUDA); no UI sets it.
+        if cfg.model.final_beam_size == 5:
+            cfg.model.final_beam_size = 0
+        # read_aloud is new: its default must not steal a combo the user already gave another action.
+        hk = cfg.hotkeys
+        taken = {canonical_combo(v) for k, v in vars(hk).items() if k not in ("read_aloud", "typing_method") and v}
+        if canonical_combo(hk.read_aloud) in taken:
+            hk.read_aloud = next((c for c in ("<ctrl>+<alt>+t", "<ctrl>+<alt>+y") if canonical_combo(c) not in taken), "")
 
     @staticmethod
     def _apply_env(cfg: AppConfig) -> None:
