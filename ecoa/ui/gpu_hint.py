@@ -97,13 +97,15 @@ class GpuHintNotice(QFrame):
         self.btn_enable.clicked.connect(lambda *_: self._enable())
         self.btn_later.clicked.connect(lambda *_: self._dismiss())
         self.btn_never.clicked.connect(lambda *_: self._never())
+        # Two rows: all three PT-BR labels on one row need ~470 px and would widen the dock past its size.
         row = QHBoxLayout()
         row.setSpacing(8)
-        for b in (self.btn_enable, self.btn_later, self.btn_never):
+        for b in (self.btn_later, self.btn_never):
             row.addWidget(b)
         row.addStretch(1)
         lay.addWidget(self.title)
         lay.addWidget(self.detail)
+        lay.addWidget(self.btn_enable, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addLayout(row)
         self.hide()
 
