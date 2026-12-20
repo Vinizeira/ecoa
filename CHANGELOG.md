@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **SRT meeting export:** export the meeting transcript as SubRip subtitles (.srt), timed from the first line.
+
 ## 0.1.12 - 2026-12-17
 
 ### Added

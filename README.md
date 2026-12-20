@@ -56,7 +56,7 @@ All audio and dictation data stay on the PC. History and configuration are store
 - 🗣️ **Vocabulary and fillers:** add custom words or corrections, remove common filler words, and optionally use the active window title as a transcription hint.
 - **Sentence corrections:** optionally enable repetition detection in Words settings; repeat the corrected sentence naturally, and Ecoa replaces a high-confidence match in transcript history with an Undo action. Ambiguous repeats stay as separate entries, and typing mode keeps both utterances.
 - **Writing profiles and templates:** choose a writing profile and manage reusable, multi-line templates locally in Settings.
-- **Meeting notes:** request a confirmed text-only summary or export the transcript to local TXT/Markdown with timestamps and speaker labels.
+- **Meeting notes:** request a confirmed text-only summary or export the transcript to local TXT/Markdown or SRT subtitles with timestamps and speaker labels.
 - **Review and performance:** low-confidence transcripts are marked for review, and local inference time and real-time factor are shown with each final.
 - **Pill placement:** change the pill position from its context and quick menus, with the selected edge shown and saved immediately.
 - ✨ **Live transcription:** WebRTC VAD or an energy fallback segments speech and emits partial previews before final transcripts.
