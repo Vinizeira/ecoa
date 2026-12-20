@@ -128,7 +128,7 @@ class EmptyState(QWidget):
         lay.setContentsMargins(16, 16, 16, 16)
         lay.setSpacing(12)
         lay.addStretch(1)
-        self.mascot = MascotView(mascot_size, self, idle_pose="hanging")
+        self.mascot = MascotView(mascot_size, self, idle_pose="hanging", interactive=True)
         lay.addWidget(self.mascot, 0, Qt.AlignmentFlag.AlignHCenter)
         self.title = _role(QLabel("Pronto quando você estiver"), "display")
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)

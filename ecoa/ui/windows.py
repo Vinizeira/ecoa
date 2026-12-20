@@ -535,7 +535,7 @@ class DockedWindow(QWidget):
         header = QHBoxLayout(self.header)
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
-        self.mascot = MascotView(40, self.header)
+        self.mascot = MascotView(40, self.header, interactive=True)
         titles = QVBoxLayout()
         titles.setSpacing(2)
         self.title = _set_role(QLabel("Ecoa"), "title")
