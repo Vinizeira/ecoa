@@ -326,7 +326,6 @@ class Theme:
         accent = accent_fill(accent, surface, self.is_dark)
         base["accent"] = accent
         base["accent_hover"] = mix(accent, white if self.is_dark else black, 0.14)
-        base["accent_pressed"] = mix(accent, black, 0.18)
         base["accent_soft"] = with_alpha(accent, 38)           # chips, selection, glow fill
         base["accent_soft_strong"] = with_alpha(accent, 72)
         base["accent_border"] = with_alpha(accent, 110)
@@ -341,6 +340,8 @@ class Theme:
         # (yellow, green) from the panel, so it carries the 3:1 (WCAG 1.4.11 lets the edge do it).
         base["accent_lip"] = mix(accent, black, 0.28) if self.is_dark else ensure_contrast(
             mix(accent, black, 0.28), surface, 3.0)
+        # A pressed chip/nav collapses its lip to 1 px: keep that pixel visible on the pressed face.
+        base["accent_pressed"] = ensure_contrast(mix(accent, black, 0.18), base["accent_lip"], 1.3)
         base["tooltip_text"] = (241, 245, 249, 255)
         base.update(ROLE_COLORS)
         base["on_role"] = INK
@@ -496,6 +497,8 @@ def _self_test() -> int:
         }
         edge = th.rgba("accent") if th.is_dark else th.rgba("accent_lip")
         assert contrast_ratio(edge, th.rgba("surface")) >= 3.0, f"{th.name}/{th.accent_hex}: accent edge"
+        assert contrast_ratio(th.rgba("accent_pressed"), th.rgba("accent_lip")) >= 1.3, \
+            f"{th.name}/{th.accent_hex}: collapsed lip on the pressed face"
         assert checks["on_accent"] >= LABEL_TARGET, f"{th.name}/{th.accent_hex}: label on accent"
         checks.update({f"on_{k}": contrast_ratio(th.rgba("on_role"), th.rgba(k)) for k in ON_ROLE_PAIRS})
         for role in ("primary", "live"):   # the accent never paints the same as a role colour
