@@ -2,7 +2,7 @@
 Settings dialog (side-navigation layout) and the NVIDIA acceleration installer.
 
 Sections (left navigation): Aparência · Modelos de voz · Microfone · Palavras · Limpeza ·
-Atalhos · Avançado (the middle four live in :mod:`ecoa.ui.settings_sections`).
+Atalhos · Avançado · Sobre & atualizações (the middle four live in :mod:`ecoa.ui.settings_sections`).
 
 Extending it (hook points for later tasks - speech-model catalogue, microphone picker,
 filler words / vocabulary, AI cleanup):
@@ -32,7 +32,6 @@ from .ui_components import (
     QT_AVAILABLE,
     GlassPanel,
     IconButton,
-    ProgressStrip,
     apply_drop_shadow,
     guarded,
     qcolor,
@@ -89,7 +88,8 @@ ISLAND_POSITIONS: tuple[tuple[str, str], ...] = (
     ("right", "Lateral direita (vertical)"),
 )
 
-ACCENT_SWATCHES = [DEFAULT_ACCENT, ALT_ACCENT, "#34D399", "#F59E0B", "#F472B6"]
+# uva, broto, coral, sol, céu, chiclete (approved v3 board)
+ACCENT_SWATCHES = [DEFAULT_ACCENT, ALT_ACCENT, "#FF6A55", "#FFC229", "#3AA8FF", "#FF5DB1"]
 
 HOTKEY_FIELDS: list[tuple[str, str, str]] = [
     # key in HotkeyConfig, label, default
@@ -97,6 +97,7 @@ HOTKEY_FIELDS: list[tuple[str, str, str]] = [
     ("toggle_listen", "Começar / pausar a ouvir", "<ctrl>+<alt>+l"),
     ("push_to_talk", "Segurar para falar", "<ctrl>+<alt>+<space>"),
     ("toggle_mode", "Alternar modo (overlay ↔ digitação)", "<ctrl>+<alt>+m"),
+    ("read_aloud", "Ler o último trecho em voz alta", "<ctrl>+<alt>+r"),
 ]
 
 
@@ -218,6 +219,7 @@ class SettingsDialog(QDialog):
     previewChanged = pyqtSignal(object)
     saved = pyqtSignal(object)
     checkUpdatesRequested = pyqtSignal()
+    installVersionRequested = pyqtSignal(object)   # updater.UpdateInfo of a past release
     hotkeyRecording = pyqtSignal(bool)        # a shortcut field started / stopped recording
 
     WIDTH = 720
@@ -316,6 +318,8 @@ class SettingsDialog(QDialog):
         self.add_page("cleanup", "Limpeza", self.cleanup_page)
         self.add_page("shortcuts", "Atalhos", self._page_shortcuts(values))
         self.add_page("advanced", "Avançado", self._page_performance(values))
+        self.about_page = self._page_about(values)
+        self.add_page("about", "Sobre && atualizações", self.about_page)
         self.use_gpu.toggled.connect(self.models_page.set_use_gpu)
         for page in (self.models_page, self.mic_page, self.words_page, self.cleanup_page):
             self.add_values_provider(page.values)
@@ -415,7 +419,7 @@ class SettingsDialog(QDialog):
         self.theme_group = QButtonGroup(self)
         self.theme_group.setExclusive(True)
         self._theme_buttons: dict[str, QPushButton] = {}
-        for key, label in (("dark", "Escuro"), ("light", "Claro"), ("custom", "Personalizado")):
+        for key, label in (("dark", "Escuro"), ("light", "Claro")):
             b = _role(QPushButton(label), "segment")
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -430,7 +434,7 @@ class SettingsDialog(QDialog):
         acc = QHBoxLayout(self.accent_row)
         acc.setContentsMargins(0, 0, 0, 0)
         acc.setSpacing(8)
-        acc.addWidget(QLabel("Cor de destaque"))
+        acc.addWidget(QLabel("Cor do app"))
         acc.addStretch(1)
         self.swatch_group = QButtonGroup(self)
         self.swatch_group.setExclusive(True)
@@ -457,27 +461,6 @@ class SettingsDialog(QDialog):
         self.accent_hint.setWordWrap(True)
         lay.addWidget(self.accent_hint)
 
-        # Live sample: what the theme / accent / opacity choices look like on real controls.
-        sep = _role(QFrame(), "separator")
-        sep.setFixedHeight(1)
-        lay.addWidget(sep)
-        lay.addWidget(_role(QLabel("PRÉVIA"), "heading"))
-        sample = _role(QFrame(), "segmented")
-        sl = QHBoxLayout(sample)
-        sl.setContentsMargins(12, 12, 12, 12)
-        sl.setSpacing(12)
-        ok = QPushButton("Começar a ouvir")
-        ok.setProperty("variant", "primary")
-        ok.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        chip = _role(QLabel("PT"), "chip", tone="neutral", size="small")
-        accent_chip = _role(QLabel("OVERLAY"), "chip")
-        bar = ProgressStrip()
-        bar.set_value(0.6)
-        sl.addWidget(ok)
-        sl.addWidget(accent_chip)
-        sl.addWidget(chip)
-        sl.addWidget(bar, 1)
-        lay.addWidget(sample)
         lay.addStretch(1)
 
         self.opacity.valueChanged.connect(lambda *_: self._on_preview())
@@ -517,6 +500,15 @@ class SettingsDialog(QDialog):
         self._validate()
         return w
 
+    def _page_about(self, values: dict[str, Any]) -> "QWidget":
+        from .about_page import AboutPage
+        page = AboutPage(values)
+        self.auto_update = page.auto_update
+        self.btn_check_updates = page.btn_check_updates
+        page.checkUpdatesRequested.connect(self.checkUpdatesRequested)
+        page.installVersionRequested.connect(self.installVersionRequested)
+        return page
+
     def _page_performance(self, values: dict[str, Any]) -> "QWidget":
         w, lay = self._page(spacing=14)
         lay.addWidget(_role(QLabel("AVANÇADO"), "heading"))
@@ -544,33 +536,8 @@ class SettingsDialog(QDialog):
                                 "Usa o acrílico do Windows atrás da janela. Pode causar falhas "
                                 "visuais em algumas placas; vale após reabrir o Ecoa."))
         self._build_gpu_section(lay)
-        self._build_updates_section(lay, values)
         lay.addStretch(1)
         return w
-
-    # ------------------------------------------------------------------ updates
-    def _build_updates_section(self, lay: "QVBoxLayout", values: dict[str, Any]) -> None:
-        from ecoa import __version__
-        sep = _role(QFrame(), "separator")
-        sep.setFixedHeight(1)
-        lay.addWidget(sep)
-        lay.addWidget(_role(QLabel("ATUALIZAÇÕES"), "heading"))
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Versão instalada"))
-        row.addStretch(1)
-        row.addWidget(_role(QLabel(__version__), "value"))
-        lay.addLayout(row)
-        self.auto_update = ToggleSwitch(bool(values.get("auto_update_check", True)))
-        self.auto_update.setAccessibleName("Verificar atualizações ao abrir")
-        lay.addLayout(self._row("Verificar atualizações ao abrir", self.auto_update,
-                                "Ao abrir, o Ecoa pergunta ao GitHub qual é a versão mais nova. "
-                                "Só a versão é consultada; nada sobre você ou o que você dita é "
-                                "enviado. Nada é baixado sem você pedir."))
-        self.btn_check_updates = QPushButton("Verificar atualizações")
-        self.btn_check_updates.setProperty("variant", "ghost")
-        self.btn_check_updates.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_check_updates.clicked.connect(lambda *_: self.checkUpdatesRequested.emit())
-        lay.addWidget(self.btn_check_updates, 0, Qt.AlignmentFlag.AlignLeft)
 
     # ------------------------------------------------------------------ NVIDIA
     def _build_gpu_section(self, lay: "QVBoxLayout") -> None:
@@ -677,8 +644,7 @@ class SettingsDialog(QDialog):
             "island_position": str(self.island_position.currentData() or "top"),
             "opacity": round(self.opacity.value() / 100.0, 2),
             "theme": theme,
-            # Dark / Light ship with the signature cyan; Custom = dark glass + picked accent.
-            "accent": self._accent if theme == "custom" else DEFAULT_ACCENT,
+            "accent": self._accent,                       # v3: the chosen colour works on both themes
             "idle_unload_min": int(self.idle.currentData() or 0),
             "native_backdrop": bool(self.backdrop.isChecked()),
             "use_gpu": bool(self.use_gpu.isChecked()),
@@ -757,14 +723,8 @@ class SettingsDialog(QDialog):
         self._on_preview()
 
     def _sync_accent_enabled(self) -> None:
-        """Swatches are always shown. On the dark theme picking one switches to Personalizado
-        (dark glass + that accent); the light theme keeps its fixed accent."""
-        light = self.theme_key() == "light"
-        for b in (*self._swatches.values(), self._pick_btn):
-            b.setEnabled(not light)
-        self.accent_hint.setText("O tema Claro usa a cor padrão. Escolha Escuro ou Personalizado "
-                                 "para trocar a cor de destaque." if light else
-                                 "Escolher uma cor usa o tema Personalizado (vidro escuro com a sua cor).")
+        """v3: the app colour applies to both themes, so the swatches are always enabled."""
+        self.accent_hint.setText("Botões, seleção e destaques. O Eco continua roxo.")
 
     @guarded
     def _set_accent(self, hx: str) -> None:
@@ -773,14 +733,12 @@ class SettingsDialog(QDialog):
         except ValueError:
             return
         self._accent = hx.upper()
-        if self.theme_key() == "dark":                 # a chosen accent *is* the custom theme
-            self._theme_buttons["custom"].setChecked(True)
         self._sync_swatches()
         self._on_preview()
 
     @guarded
     def _pick_accent(self) -> None:
-        color = QColorDialog.getColor(QColor(self._accent), self, "Cor de destaque")
+        color = QColorDialog.getColor(QColor(self._accent), self, "Cor do app")
         if color.isValid():
             self._set_accent(to_hex((color.red(), color.green(), color.blue())))
 

@@ -74,6 +74,7 @@ from .windows import (
 from .settings_dialog import GpuInstaller, ISLAND_POSITIONS
 from . import gpu_hint
 from .updates import KEY_AUTO, UpdateController
+from ecoa.infrastructure.speech_out import SpeechOut
 
 if TYPE_CHECKING:
     from ecoa.application.settings import HotkeyConfig, ModelConfig, UIConfig
@@ -126,7 +127,7 @@ ISLAND_LINGER_MS = 1800
 
 #: preferences emitted by requestSettings (see module docstring)
 PREF_KEYS = ("model_size", "language", "opacity", "theme", "accent", "idle_unload_min",
-             "native_backdrop", "push_to_talk", "toggle_listen", "toggle_mode", "toggle_visibility",
+             "native_backdrop", "push_to_talk", "toggle_listen", "toggle_mode", "toggle_visibility", "read_aloud",
              "use_gpu", "mic_device", "auto_stop_silence_s", "remove_fillers", "vocabulary",
              "window_title_hint", "ai_cleanup", "correction_suggestions", "writing_profile",
              "personal_templates", "active_template", "meeting_mode")
@@ -163,6 +164,7 @@ class PremiumUI(QObject):
             raise RuntimeError("Create a QApplication before PremiumUI")
         super().__init__(parent)
         self.cfg = cfg
+        self._speech = SpeechOut()
         self.hotkeys = hotkeys
         self.model_cfg = model
         self.app_cfg = app_cfg
@@ -173,7 +175,7 @@ class PremiumUI(QObject):
         self._progress: float | None = None
         self._error_message = ""
         self._listening = False
-        self._mode = str(getattr(cfg, "start_mode", "overlay") or "overlay").lower()
+        self._mode = str(getattr(cfg, "start_mode", "typing") or "typing").lower()
         view = str(self._settings.value("view", "focus") or "focus")
         self._view = view if view in VIEWS else "focus"
         if self._prefs["meeting_mode"]:
@@ -236,8 +238,10 @@ class PremiumUI(QObject):
             "model_size": str(getattr(mc, "model_size", None) or s.value("settings/model_size", "small") or "small"),
             "language": None if lang in (None, "", "auto") else str(lang),
             "opacity": max(0.4, min(1.0, opacity)),
-            "theme": theme if theme in THEMES else "dark",
-            "accent": str(s.value("settings/accent", DEFAULT_ACCENT) or DEFAULT_ACCENT),
+            "theme": "light" if theme == "light" else "dark",    # v3: "custom" folded into dark + accent
+            # v3: the old signature cyan was the default, not a choice; move it to the new default.
+            "accent": DEFAULT_ACCENT if str(s.value("settings/accent", "") or "").upper() in ("", "#22D3EE")
+            else str(s.value("settings/accent")),
             "island_position": island_position,
             "idle_unload_min": int(getattr(mc, "idle_unload_min", 10) if mc is not None else 10),
             "native_backdrop": bool(backdrop),
@@ -245,6 +249,7 @@ class PremiumUI(QObject):
             "toggle_listen": getattr(hk, "toggle_listen", "<ctrl>+<alt>+l"),
             "toggle_mode": getattr(hk, "toggle_mode", "<ctrl>+<alt>+m"),
             "toggle_visibility": getattr(hk, "toggle_visibility", "<ctrl>+<alt>+e"),
+            "read_aloud": getattr(hk, "read_aloud", "<ctrl>+<alt>+r"),
             "use_gpu": str(getattr(mc, "device", "auto") or "auto") != "cpu",
             "auto_update_check": bool(s.value(KEY_AUTO, True, type=bool)),
             **self._engine_prefs(),
@@ -309,6 +314,7 @@ class PremiumUI(QObject):
         d.requestSettings.connect(self.open_settings)
         d.requestPickMic.connect(lambda: self.open_settings("microphone"))
         d.requestCopy.connect(self.requestCopyLast.emit)
+        d.requestReadAloud.connect(self.read_aloud)
         d.requestClear.connect(self._on_clear)
         d.requestHide.connect(self.hide)
         d.requestToggleMode.connect(self.requestToggleMode.emit)
@@ -647,6 +653,10 @@ class PremiumUI(QObject):
     def last_text(self) -> str:
         return self.dock.history.last_final
 
+    def read_aloud(self) -> None:
+        """Speak the latest final text (toggle: a second call stops the voice)."""
+        self._speech.toggle(self.last_text)
+
     @guarded
     def remove_history(self, stamps: Any) -> None:
         """Remove cards of entries the store just auto-deleted."""
@@ -678,6 +688,7 @@ class PremiumUI(QObject):
         dlg.saved.connect(self._on_settings_saved)
         dlg.hotkeyRecording.connect(self.requestHotkeysPaused)
         dlg.checkUpdatesRequested.connect(lambda: self.check_for_updates(manual=True))
+        dlg.installVersionRequested.connect(self._on_install_version)
         dlg.finished.connect(self._on_dialog_finished)
         self._dialog = dlg
         if page in dlg._pages:
@@ -1058,6 +1069,15 @@ class PremiumUI(QObject):
             return
         self.dock.update_notice.show_progress(0.0)   # before: a fast download may finish inside
         self.updates.download()
+
+    @guarded
+    def _on_install_version(self, info: Any) -> None:
+        """A past release picked on the About page: download it through the verified flow."""
+        if self.updates.downloading:
+            return
+        self.dock.update_notice.version = str(info.version)
+        self.dock.update_notice.show_progress(0.0)
+        self.updates.install_version(info)
 
     @guarded
     def _on_update_skip(self) -> None:
