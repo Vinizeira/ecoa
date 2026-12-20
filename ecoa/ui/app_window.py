@@ -71,9 +71,10 @@ from .windows import (
     FocusPill,
     SettingsDialog,
 )
-from .settings_dialog import GpuInstaller
+from .settings_dialog import GpuInstaller, ISLAND_POSITIONS
 from . import gpu_hint
 from .updates import KEY_AUTO, UpdateController
+from ecoa.infrastructure.speech_out import SpeechOut
 
 if TYPE_CHECKING:
     from ecoa.application.settings import HotkeyConfig, ModelConfig, UIConfig
@@ -94,7 +95,7 @@ if QT_AVAILABLE:
         pyqtSignal,
     )
     from PyQt6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QPainter, QPixmap
-    from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+    from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox, QMenu, QSystemTrayIcon
 else:  # pragma: no cover
     class QObject:  # type: ignore[no-redef]
         pass
@@ -126,9 +127,10 @@ ISLAND_LINGER_MS = 1800
 
 #: preferences emitted by requestSettings (see module docstring)
 PREF_KEYS = ("model_size", "language", "opacity", "theme", "accent", "idle_unload_min",
-             "native_backdrop", "push_to_talk", "toggle_listen", "toggle_mode", "toggle_visibility",
+             "native_backdrop", "push_to_talk", "toggle_listen", "toggle_mode", "toggle_visibility", "read_aloud",
              "use_gpu", "mic_device", "auto_stop_silence_s", "remove_fillers", "vocabulary",
-             "window_title_hint", "ai_cleanup", "meeting_mode")
+             "window_title_hint", "ai_cleanup", "correction_suggestions", "writing_profile",
+             "personal_templates", "active_template", "meeting_mode")
 
 
 def _state_key(state: Any) -> str:
@@ -144,7 +146,9 @@ class PremiumUI(QObject):
     requestQuit = pyqtSignal()
     requestCopyLast = pyqtSignal()
     requestKeepEntry = pyqtSignal(float)      # created_at of a copied history card
+    requestCorrectionUndo = pyqtSignal(object)
     requestClear = pyqtSignal()
+    requestMeetingSummary = pyqtSignal(str)
     requestSettings = pyqtSignal(object)      # dict, see module docstring
     requestHotkeysPaused = pyqtSignal(bool)   # Settings is recording a shortcut: mute the global ones
     requestGpuReload = pyqtSignal()           # NVIDIA libs finished downloading: reload the model
@@ -160,6 +164,7 @@ class PremiumUI(QObject):
             raise RuntimeError("Create a QApplication before PremiumUI")
         super().__init__(parent)
         self.cfg = cfg
+        self._speech = SpeechOut()
         self.hotkeys = hotkeys
         self.model_cfg = model
         self.app_cfg = app_cfg
@@ -170,7 +175,7 @@ class PremiumUI(QObject):
         self._progress: float | None = None
         self._error_message = ""
         self._listening = False
-        self._mode = str(getattr(cfg, "start_mode", "overlay") or "overlay").lower()
+        self._mode = str(getattr(cfg, "start_mode", "typing") or "typing").lower()
         view = str(self._settings.value("view", "focus") or "focus")
         self._view = view if view in VIEWS else "focus"
         if self._prefs["meeting_mode"]:
@@ -206,6 +211,7 @@ class PremiumUI(QObject):
         self._update_balloon = False
         self._wire()
         self._build_menu()
+        self._refresh_menu()
         self._build_tray()
 
         self.set_mode(self._mode)
@@ -232,8 +238,10 @@ class PremiumUI(QObject):
             "model_size": str(getattr(mc, "model_size", None) or s.value("settings/model_size", "small") or "small"),
             "language": None if lang in (None, "", "auto") else str(lang),
             "opacity": max(0.4, min(1.0, opacity)),
-            "theme": theme if theme in THEMES else "dark",
-            "accent": str(s.value("settings/accent", DEFAULT_ACCENT) or DEFAULT_ACCENT),
+            "theme": "light" if theme == "light" else "dark",    # v3: "custom" folded into dark + accent
+            # v3: the old signature cyan was the default, not a choice; move it to the new default.
+            "accent": DEFAULT_ACCENT if str(s.value("settings/accent", "") or "").upper() in ("", "#22D3EE")
+            else str(s.value("settings/accent")),
             "island_position": island_position,
             "idle_unload_min": int(getattr(mc, "idle_unload_min", 10) if mc is not None else 10),
             "native_backdrop": bool(backdrop),
@@ -241,6 +249,7 @@ class PremiumUI(QObject):
             "toggle_listen": getattr(hk, "toggle_listen", "<ctrl>+<alt>+l"),
             "toggle_mode": getattr(hk, "toggle_mode", "<ctrl>+<alt>+m"),
             "toggle_visibility": getattr(hk, "toggle_visibility", "<ctrl>+<alt>+e"),
+            "read_aloud": getattr(hk, "read_aloud", "<ctrl>+<alt>+r"),
             "use_gpu": str(getattr(mc, "device", "auto") or "auto") != "cpu",
             "auto_update_check": bool(s.value(KEY_AUTO, True, type=bool)),
             **self._engine_prefs(),
@@ -257,6 +266,10 @@ class PremiumUI(QObject):
             "vocabulary": list(getattr(text, "vocabulary", []) or []),
             "window_title_hint": bool(getattr(text, "window_title_hint", False)),
             "ai_cleanup": bool(getattr(text, "ai_cleanup", False)),
+            "correction_suggestions": bool(getattr(text, "correction_suggestions", False)),
+            "writing_profile": getattr(text, "writing_profile", "standard"),
+            "personal_templates": list(getattr(text, "personal_templates", []) or []),
+            "active_template": getattr(text, "active_template", ""),
             "meeting_mode": bool(getattr(app.ui, "meeting_mode", False)) if getattr(app, "ui", None) is not None else False,
         }
 
@@ -301,6 +314,7 @@ class PremiumUI(QObject):
         d.requestSettings.connect(self.open_settings)
         d.requestPickMic.connect(lambda: self.open_settings("microphone"))
         d.requestCopy.connect(self.requestCopyLast.emit)
+        d.requestReadAloud.connect(self.read_aloud)
         d.requestClear.connect(self._on_clear)
         d.requestHide.connect(self.hide)
         d.requestToggleMode.connect(self.requestToggleMode.emit)
@@ -308,6 +322,7 @@ class PremiumUI(QObject):
         d.requestPositionMenu.connect(self._popup_position_menu)
         d.history.copied.connect(lambda _t: self.toast("Copiado", "success", 1200))
         d.history.keepRequested.connect(self.requestKeepEntry.emit)
+        d.history.correctionUndoRequested.connect(self.requestCorrectionUndo.emit)
         n, u = d.update_notice, self.updates
         n.installRequested.connect(self._on_update_install)
         n.notesRequested.connect(self._open_release_notes)
@@ -350,23 +365,63 @@ class PremiumUI(QObject):
             self.menu.addAction(act)
             act.triggered.connect(lambda _c=False, v=view: self.set_view(v))
         self.menu.addAction("Restaurar tamanho padrão da pílula").triggered.connect(self.reset_island)
+
+        def add_anchor_actions(menu: QMenu) -> dict[str, QAction]:
+            group = QActionGroup(menu)
+            group.setExclusive(True)
+            actions: dict[str, QAction] = {}
+            for anchor in ("float", "right", "left", "top-left", "top-right", "bottom-left", "bottom-right"):
+                if anchor == "top-left":
+                    menu.addSeparator()
+                act = QAction(ANCHOR_LABELS[anchor], menu, checkable=True)
+                group.addAction(act)
+                menu.addAction(act)
+                act.triggered.connect(lambda _c=False, a=anchor: self.dock.set_anchor(a))
+                actions[anchor] = act
+            return actions
+
+        def add_pill_position_actions(menu: QMenu) -> dict[str, QAction]:
+            group = QActionGroup(menu)
+            group.setExclusive(True)
+            actions: dict[str, QAction] = {}
+            for position, label in ISLAND_POSITIONS:
+                act = QAction(label, menu, checkable=True)
+                group.addAction(act)
+                menu.addAction(act)
+                act.triggered.connect(lambda _c=False, p=position: self._set_pill_position(p))
+                actions[position] = act
+            return actions
+
         self.position_menu = self.menu.addMenu("Posição da visão completa")
-        pos_group = QActionGroup(self.position_menu)
-        pos_group.setExclusive(True)
-        self._anchor_actions: dict[str, QAction] = {}
-        for anchor in ("float", "right", "left", "top-left", "top-right", "bottom-left", "bottom-right"):
-            if anchor == "top-left":
-                self.position_menu.addSeparator()
-            act = QAction(ANCHOR_LABELS[anchor], self.position_menu, checkable=True)
-            pos_group.addAction(act)
-            self.position_menu.addAction(act)
-            act.triggered.connect(lambda _c=False, a=anchor: self.dock.set_anchor(a))
-            self._anchor_actions[anchor] = act
+        self._anchor_actions = add_anchor_actions(self.position_menu)
+        self.pill_position_menu = self.menu.addMenu("Posição da pílula")
+        self._pill_position_actions = add_pill_position_actions(self.pill_position_menu)
+
+        # PremiumUI is a QObject facade, not a QWidget; menus must be parented
+        # to a widget (or left unparented) for PyQt's overload resolution.
+        self._quick_positions_menu = QMenu()
+        anchor_heading = self._quick_positions_menu.addAction("Posição da visão completa")
+        anchor_heading.setEnabled(False)
+        self._quick_anchor_actions = add_anchor_actions(self._quick_positions_menu)
+        self._quick_positions_menu.addSeparator()
+        pill_heading = self._quick_positions_menu.addAction("Posição da pílula")
+        pill_heading.setEnabled(False)
+        self._quick_pill_position_actions = add_pill_position_actions(self._quick_positions_menu)
+
         self.menu.addSeparator()
         self._act_copy = self.menu.addAction("Copiar o último trecho")
         self._act_copy.triggered.connect(lambda *_: self.requestCopyLast.emit())
         self._act_clear = self.menu.addAction("Limpar o histórico")
         self._act_clear.triggered.connect(lambda *_: self._on_clear())
+        self.menu.addSeparator()
+        self._act_summary = self.menu.addAction("Gerar resumo da reunião…")
+        self._act_summary.triggered.connect(lambda *_: self._confirm_meeting_summary())
+        self._act_export_txt = self.menu.addAction("Exportar reunião como texto…")
+        self._act_export_txt.triggered.connect(lambda *_: self._export_meeting("txt"))
+        self._act_export_md = self.menu.addAction("Exportar reunião como Markdown…")
+        self._act_export_md.triggered.connect(lambda *_: self._export_meeting("md"))
+        self._act_export_srt = self.menu.addAction("Exportar reunião como legenda (.srt)…")
+        self._act_export_srt.triggered.connect(lambda *_: self._export_meeting("srt"))
         self._act_update = self.menu.addAction("Verificar atualizações")
         self._act_update.triggered.connect(lambda *_: self._on_update_action())
         self._act_settings = self.menu.addAction("Configurações…")
@@ -432,8 +487,13 @@ class PremiumUI(QObject):
             return
         lang = getattr(ev, "language", None)
         ts = getattr(ev, "created_at", None)
-        self.pill.sentence.commit_final(uid, text)
-        self.dock.history.commit_final(uid, text, lang, ts)
+        self.pill.sentence.commit_final(uid, text, ts)
+        latency = float(getattr(ev, "latency_ms", 0.0) or 0.0)
+        rtf = float(getattr(ev, "rtf", 0.0) or 0.0)
+        end_to_end = float(getattr(ev, "time_to_text_ms", 0.0) or 0.0)
+        diagnostics = f"Inferência local: {latency:.0f} ms · áudio {rtf:.2f}× tempo real · total {end_to_end:.0f} ms"
+        self.dock.history.commit_final(uid, text, lang, ts,
+                                       bool(getattr(ev, "uncertain", False)), diagnostics)
         self.pill.set_has_text(bool(self.dock.history.last_final or self.pill.sentence.last_final))
         if text and not self._listening:
             # The happy "success" pose is for a finished dictation (pause / push-to-talk). While
@@ -455,6 +515,18 @@ class PremiumUI(QObject):
             self.dock.latency.setToolTip("\n".join(tip))
         if lang:
             self.dock.set_language(lang)
+
+    @guarded
+    def on_correction_applied(self, match: Any) -> None:
+        self.pill.sentence.apply_correction(match)
+        self.dock.history.apply_correction(match)
+        self.pill.set_has_text(bool(self.dock.history.last_final or self.pill.sentence.last_final))
+
+    @guarded
+    def on_correction_undone(self, match: Any) -> None:
+        self.pill.sentence.undo_correction(match)
+        self.dock.history.undo_correction(match)
+        self.pill.set_has_text(bool(self.dock.history.last_final or self.pill.sentence.last_final))
 
     @guarded
     def on_level(self, rms: float) -> None:
@@ -581,6 +653,10 @@ class PremiumUI(QObject):
     def last_text(self) -> str:
         return self.dock.history.last_final
 
+    def read_aloud(self) -> None:
+        """Speak the latest final text (toggle: a second call stops the voice)."""
+        self._speech.toggle(self.last_text)
+
     @guarded
     def remove_history(self, stamps: Any) -> None:
         """Remove cards of entries the store just auto-deleted."""
@@ -612,6 +688,7 @@ class PremiumUI(QObject):
         dlg.saved.connect(self._on_settings_saved)
         dlg.hotkeyRecording.connect(self.requestHotkeysPaused)
         dlg.checkUpdatesRequested.connect(lambda: self.check_for_updates(manual=True))
+        dlg.installVersionRequested.connect(self._on_install_version)
         dlg.finished.connect(self._on_dialog_finished)
         self._dialog = dlg
         if page in dlg._pages:
@@ -799,13 +876,30 @@ class PremiumUI(QObject):
         self._act_meeting.setText("Modo reunião\t" + ("Ativado" if self._prefs.get("meeting_mode", False) else "Desativado"))
         self._act_focus.setChecked(self._view == "focus")
         self._act_docked.setChecked(self._view == "docked")
-        for anchor, act in self._anchor_actions.items():
-            act.setChecked(anchor == self.dock.anchor)
+        for actions in (self._anchor_actions, self._quick_anchor_actions):
+            for anchor, act in actions.items():
+                act.setChecked(anchor == self.dock.anchor)
+        for actions in (self._pill_position_actions, self._quick_pill_position_actions):
+            for position, act in actions.items():
+                act.setChecked(position == self.pill._position)
         self._act_copy.setEnabled(bool(self.last_text))
+        meeting = bool(self._prefs.get("meeting_mode", False))
+        has_entries = bool(self.dock.history.finals)
+        for action in (self._act_summary, self._act_export_txt, self._act_export_md,
+                       self._act_export_srt):
+            action.setVisible(meeting)
+            action.setEnabled(meeting and has_entries)
         info = self.updates.info
         self._act_update.setText(f"Instalar a versão {info.version}…" if info is not None
                                  else "Verificar atualizações")
         self._act_update.setEnabled(not self.updates.checking)
+
+    @guarded
+    def _set_pill_position(self, position: str) -> None:
+        self._prefs["island_position"] = position
+        self.pill.set_position(position)
+        self._save_prefs()
+        self._refresh_menu()
 
     @guarded
     def _popup_menu(self, global_pos: Any) -> None:
@@ -814,12 +908,69 @@ class PremiumUI(QObject):
     @guarded
     def _popup_position_menu(self, global_pos: Any) -> None:
         self._refresh_menu()
-        self.position_menu.popup(global_pos)
+        self._quick_positions_menu.popup(global_pos)
 
     @guarded
     def _on_clear(self) -> None:
         self.clear()
         self.requestClear.emit()
+
+    @guarded
+    def _confirm_meeting_summary(self) -> None:
+        from ecoa.application.meeting import export_text
+        transcript = export_text(self.dock.history.export_entries)
+        if not transcript:
+            return
+        answer = QMessageBox.question(
+            self.dock, "Resumo da reunião",
+            "O Ecoa enviará somente o texto confirmado da reunião à Anthropic para gerar um resumo.\n\n"
+            "Nenhum áudio será enviado. Continuar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.requestMeetingSummary.emit(transcript)
+            self.toast("Gerando resumo da reunião…", "info")
+
+    @guarded
+    def _export_meeting(self, fmt: str) -> None:
+        from ecoa.application.meeting import export_markdown, export_srt, export_text
+        entries = self.dock.history.export_entries
+        if not entries:
+            return
+        name, file_filter, render = {
+            "md": ("reuniao.md", "Markdown (*.md)", export_markdown),
+            "srt": ("reuniao.srt", "Legenda SubRip (*.srt)", export_srt),
+        }.get(fmt, ("reuniao.txt", "Texto (*.txt)", export_text))
+        answer = QMessageBox.question(
+            self.dock, "Exportar reunião localmente",
+            "Exportar somente o texto final confirmado para um arquivo neste dispositivo?\n"
+            "Nenhum áudio será incluído ou enviado.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        path, _selected = QFileDialog.getSaveFileName(
+            self.dock, "Exportar reunião localmente", name, file_filter,
+        )
+        if not path:
+            return
+        from pathlib import Path
+        try:
+            Path(path).write_text(render(entries), encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self.dock, "Falha ao exportar", f"Não foi possível salvar o arquivo local: {exc}")
+            return
+        self.toast("Reunião exportada localmente", "success")
+
+    @guarded
+    def show_meeting_summary(self, result: object) -> None:
+        summary, error = result if isinstance(result, tuple) else (str(result), "")
+        if error:
+            QMessageBox.warning(self.dock, "Resumo indisponível", error)
+        else:
+            QMessageBox.information(self.dock, "Resumo da reunião", str(summary))
 
     # ------------------------------------------------------------------ tray
     @guarded
@@ -918,6 +1069,15 @@ class PremiumUI(QObject):
             return
         self.dock.update_notice.show_progress(0.0)   # before: a fast download may finish inside
         self.updates.download()
+
+    @guarded
+    def _on_install_version(self, info: Any) -> None:
+        """A past release picked on the About page: download it through the verified flow."""
+        if self.updates.downloading:
+            return
+        self.dock.update_notice.version = str(info.version)
+        self.dock.update_notice.show_progress(0.0)
+        self.updates.install_version(info)
 
     @guarded
     def _on_update_skip(self) -> None:

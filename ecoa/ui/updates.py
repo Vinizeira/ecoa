@@ -224,12 +224,21 @@ class UpdateController(QObject):
             self.checking = False
             if info is None:
                 self.upToDate.emit(manual)
+            elif self.downloading:            # keep the release being downloaded as the target
+                return
             else:
                 self.info = info
                 self.available.emit(info)
 
         self._run(work)
         return True
+
+    def install_version(self, info: "updater.UpdateInfo") -> bool:
+        """Download a specific (possibly older) release through the normal verified flow."""
+        if self.downloading:
+            return False
+        self.info, self.installer = info, None
+        return self.download()
 
     def download(self) -> bool:
         info = self.info

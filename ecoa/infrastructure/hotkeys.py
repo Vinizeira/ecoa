@@ -53,8 +53,8 @@ except Exception as exc:  # ImportError, or Xlib failing without $DISPLAY
 
 log = logging.getLogger(__name__)
 
-ACTIONS = ("toggle_listen", "toggle_mode", "toggle_visibility", "ptt_press", "ptt_release")
-_TOGGLES = ("toggle_listen", "toggle_mode", "toggle_visibility")
+ACTIONS = ("toggle_listen", "toggle_mode", "toggle_visibility", "read_aloud", "ptt_press", "ptt_release")
+_TOGGLES = ("toggle_listen", "toggle_mode", "toggle_visibility", "read_aloud")
 DEBOUNCE_S = 0.3
 
 

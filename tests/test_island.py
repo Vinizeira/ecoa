@@ -21,6 +21,7 @@ QtGui = pytest.importorskip("PyQt6.QtGui")
 QtTest = pytest.importorskip("PyQt6.QtTest")
 
 from ecoa.ui import app_window  # noqa: E402
+from ecoa.presentation import overlay as classic_overlay  # noqa: E402
 from ecoa.ui.windows import (  # noqa: E402
     ISLAND_DEFAULT_W,
     ISLAND_MAX_W,
@@ -133,6 +134,101 @@ def test_meeting_mode_keeps_full_conversation_open_until_clear(app, ini):
         assert not ui.dock.history.retain_until_clear
     finally:
         _dispose_ui(ui, app)
+
+
+def test_repeated_correction_replaces_original_card_and_undo_restores_both(app, ini):
+    ui = app_window.PremiumUI(
+        SimpleNamespace(opacity=0.92, font_family="Segoe UI", start_mode="overlay"),
+        app_cfg=SimpleNamespace(ui=SimpleNamespace(meeting_mode=True)),
+    )
+    match = SimpleNamespace(
+        previous_utterance_id=1, previous_created_at=101.0,
+        previous_text="Ana: Move the meeting to Tuesday.",
+        previous_span_start=0, previous_span_end=len("Ana: Move the meeting to Tuesday."),
+        corrected_text="Ana: Move the meeting to Wednesday.", source="loopback", speaker="Ana", timestamp=102.0,
+        current_utterance_id=2, current_created_at=102.0,
+        current_text="Move the meeting to Wednesday.",
+        current_span_start=0, current_span_end=30, current_residual_text="",
+    )
+    old = "Ana: Move the meeting to Tuesday."
+    repeated = "Ana: Move the meeting to Wednesday."
+    try:
+        ui.on_transcript(SimpleNamespace(utterance_id=1, text=old, is_final=True, created_at=101.0))
+        ui.on_correction_applied(match)
+        ui.on_transcript(SimpleNamespace(utterance_id=2, text=repeated, is_final=True, created_at=102.0))
+        assert ui.dock.history.finals == [repeated]
+        assert ui.pill.sentence._finals == [repeated]
+
+        undone: list[object] = []
+        ui.requestCorrectionUndo.connect(undone.append)
+        ui.dock.history._cards[0].btn_undo.click()
+        assert undone == [match]
+        ui.on_correction_undone(match)
+        assert ui.dock.history.finals == [old, repeated]
+        assert ui.pill.sentence._finals == [old, repeated]
+    finally:
+        _dispose_ui(ui, app)
+
+
+def test_repeated_correction_keeps_current_residual_as_its_own_card(app, ini):
+    ui = app_window.PremiumUI(
+        SimpleNamespace(opacity=0.92, font_family="Segoe UI", start_mode="overlay"),
+        app_cfg=SimpleNamespace(ui=SimpleNamespace(meeting_mode=False)),
+    )
+    match = SimpleNamespace(
+        previous_utterance_id=11, previous_created_at=201.0,
+        previous_text="Ana: Please send the file Monday.", previous_span_start=0,
+        previous_span_end=len("Ana: Please send the file Monday."),
+        corrected_text="Ana: Please send the file Tuesday.", source="loopback", speaker="Ana",
+        timestamp=202.0, current_utterance_id=12, current_created_at=202.0,
+        current_text="Ana: Please send the file Tuesday, and copy Ana.",
+        current_span_start=0, current_span_end=len("Ana: Please send the file Tuesday."),
+        current_residual_text="and copy Ana.",
+    )
+    try:
+        ui.on_transcript(SimpleNamespace(utterance_id=11, text=match.previous_text,
+                                         is_final=True, created_at=201.0))
+        ui.on_correction_applied(match)
+        ui.on_transcript(SimpleNamespace(utterance_id=12, text=match.current_text,
+                                         is_final=True, created_at=202.0))
+        assert ui.dock.history.finals == [
+            "Ana: Please send the file Tuesday.", "Ana: and copy Ana."
+        ]
+        ui.on_correction_undone(match)
+        assert ui.dock.history.finals == [match.previous_text, match.current_text]
+        assert ui.pill.sentence._finals == [match.previous_text, match.current_text]
+    finally:
+        _dispose_ui(ui, app)
+
+
+def test_classic_overlay_exposes_keyboard_accessible_correction_undo(app, ini, monkeypatch):
+    monkeypatch.setattr(classic_overlay, "QSettings", ini)
+    ui = classic_overlay.OverlayGUI(SimpleNamespace(
+        opacity=0.92, font_family="Segoe UI", font_size=13, start_mode="overlay", max_lines=6
+    ))
+    match = SimpleNamespace(
+        previous_utterance_id=1, previous_created_at=301.0,
+        previous_text="We should meet at the station tomorrow morning.",
+        previous_span_start=0, previous_span_end=len("We should meet at the station tomorrow morning."),
+        corrected_text="We should meet at the station tomorrow evening.",
+        current_utterance_id=2, current_created_at=302.0,
+        current_text="We should meet at the station tomorrow evening.",
+        current_span_start=0, current_span_end=len("We should meet at the station tomorrow evening."),
+        current_residual_text="", speaker="You",
+    )
+    try:
+        ui.on_transcript(SimpleNamespace(utterance_id=1, text=match.previous_text,
+                                         is_final=True, created_at=301.0))
+        ui.on_correction_applied(match)
+        assert not ui._undo_correction.isHidden()
+        assert ui._undo_correction.focusPolicy() == QtCore.Qt.FocusPolicy.TabFocus
+        undone: list[object] = []
+        ui.requestCorrectionUndo.connect(undone.append)
+        ui._undo_correction.click()
+        assert undone == [match]
+    finally:
+        ui.close()
+        app.processEvents()
 
 
 def test_persisted_meeting_mode_starts_in_full_view(app, ini):
@@ -259,6 +355,34 @@ def test_settings_position_previews_reverts_and_saves(app, ini):
         ui.pill.deleteLater()
         ui.dock.deleteLater()
         app.processEvents()
+
+
+def test_pill_position_is_available_from_shared_and_quick_menus(app, ini):
+    ui = app_window.PremiumUI(SimpleNamespace(opacity=0.92, font_family="Segoe UI", start_mode="overlay"))
+    try:
+        assert ui.pill_position_menu.title() == "Posição da pílula"
+        assert ui._pill_position_actions["top"].isChecked()
+        assert ui._quick_pill_position_actions["top"].isChecked()
+
+        ui._pill_position_actions["left"].trigger()
+
+        assert ui.pill._position == "left"
+        assert ui._prefs["island_position"] == "left"
+        assert ini().value("island/position") == "left"
+        assert ui._quick_pill_position_actions["left"].isChecked()
+        assert ui._quick_anchor_actions[ui.dock.anchor].isChecked()
+
+        ui._popup_position_menu(QtCore.QPoint(0, 0))
+        try:
+            assert ui._quick_positions_menu.isVisible()
+            labels = [action.text() for action in ui._quick_positions_menu.actions()]
+            assert "Posição da visão completa" in labels
+            assert "Posição da pílula" in labels
+            assert any(action.isChecked() for action in ui._quick_pill_position_actions.values())
+        finally:
+            ui._quick_positions_menu.hide()
+    finally:
+        _dispose_ui(ui, app)
 
 
 def test_island_does_not_hide_while_mouse_is_held_over_it(app, ini, monkeypatch):

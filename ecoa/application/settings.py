@@ -16,7 +16,7 @@ class AudioConfig:
     vad_aggressiveness: int = 2
     energy_threshold: float = 0.012
     pre_roll_ms: int = 300
-    silence_to_end_ms: int = 3_000
+    silence_to_end_ms: int = 1_200
     min_speech_ms: int = 250
     max_segment_s: float = 30.0
     partial_interval_s: float = 0.25
@@ -32,7 +32,7 @@ class ModelConfig:
     language: str | None = None
     auto_languages: list[str] = field(default_factory=lambda: ["en", "pt", "es"])
     beam_size: int = 1
-    final_beam_size: int = 5
+    final_beam_size: int = 0        # 0 = by device (transcriber: 2 on CPU, 5 on CUDA)
     cpu_threads: int = 0
     use_internal_vad: bool = True
     initial_prompt: str | None = "Ecoa."
@@ -46,7 +46,7 @@ class UIConfig:
     max_lines: int = 6
     font_family: str = "Segoe UI"
     font_size: int = 13
-    start_mode: str = "overlay"
+    start_mode: str = "typing"
     native_backdrop: bool = False
     meeting_mode: bool = False
 
@@ -57,6 +57,7 @@ class HotkeyConfig:
     toggle_listen: str = "<ctrl>+<alt>+l"
     toggle_mode: str = "<ctrl>+<alt>+m"
     toggle_visibility: str = "<ctrl>+<alt>+e"
+    read_aloud: str = "<ctrl>+<alt>+r"
     typing_method: str = "paste"
 
 
@@ -64,10 +65,14 @@ class HotkeyConfig:
 class TextConfig:
     remove_fillers: bool = True
     vocabulary: list[dict] = field(default_factory=list)
+    correction_suggestions: bool = False
     window_title_hint: bool = False
     ai_cleanup: bool = False
     ai_model: str = "claude-haiku-5-5"
     ai_timeout_s: float = 6.0
+    writing_profile: str = "standard"
+    personal_templates: list[dict] = field(default_factory=list)
+    active_template: str = ""
 
 
 @dataclass

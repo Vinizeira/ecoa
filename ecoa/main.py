@@ -58,6 +58,11 @@ def _quit_for_update(app: QApplication) -> None:
     app.quit()
 
 
+def _apply_correction_candidate(orch: Orchestrator, match) -> None:
+    """Apply only high-confidence matches; the transcript card exposes Undo."""
+    orch.apply_correction(match)
+
+
 def _notify_running_instance() -> None:
     """Ask the already-running Ecoa to show its window (best effort)."""
     sock = QLocalSocket()
@@ -223,13 +228,25 @@ def main(argv: list[str] | None = None) -> int:
     b.status.connect(gui.on_state, queued)
     b.mode.connect(gui.set_mode, queued)
     b.toast.connect(lambda m, lvl: gui.toast(m, lvl), queued)
+    b.correction_candidate.connect(
+        lambda match: _apply_correction_candidate(orch, match), queued
+    )
+    if hasattr(gui, "on_correction_applied"):
+        b.correction_applied.connect(gui.on_correction_applied, queued)
+        b.correction_undone.connect(gui.on_correction_undone, queued)
+    if hasattr(gui, "requestCorrectionUndo"):
+        gui.requestCorrectionUndo.connect(orch.undo_correction)
     if hasattr(gui, "show_gpu_hint"):
         b.gpu_hint.connect(gui.show_gpu_hint, queued)
     b.toggle_visibility.connect(gui.toggle_visibility, queued)
+    b.read_aloud.connect(gui.read_aloud, queued)
 
     gui.requestToggleListen.connect(orch.toggle_listen)
     gui.requestToggleMode.connect(orch.toggle_mode)
     gui.requestCopyLast.connect(orch.copy_last)
+    if hasattr(gui, "requestMeetingSummary"):
+        gui.requestMeetingSummary.connect(orch.summarize_meeting)
+        orch.bridge.meeting_summary.connect(gui.show_meeting_summary, queued)
     if hasattr(gui, "requestClear"):
         gui.requestClear.connect(orch.clear_history)
     orch.store.purge_expired()                    # uncopied entries expire after 15 min

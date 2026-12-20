@@ -1,5 +1,5 @@
 """
-sherpa-onnx backend: NVIDIA Parakeet / Nemotron and SenseVoice models behind the same small
+sherpa-onnx backend: NVIDIA Parakeet / Nemotron, SenseVoice and Moonshine models behind the same small
 interface as ``faster_whisper.WhisperModel.transcribe`` so :class:`ecoa.infrastructure.transcriber.Transcriber`
 keeps one code path (hallucination filter, language handling, CPU fallback).
 
@@ -13,7 +13,8 @@ Language support per model kind:
 * ``nemo_offline`` (Parakeet TDT): no language input, the model writes whatever it hears;
 * ``nemo_online`` (Nemotron 3.5 / Parakeet Unified, streaming exports): the whole segment is
   fed to one stream; Nemotron 3.5 takes a per-stream ``language`` option ("auto" or a code);
-* ``sense_voice``: ``language`` = auto | zh | en | ja | ko | yue, reported back in the result.
+* ``sense_voice``: ``language`` = auto | zh | en | ja | ko | yue, reported back in the result;
+* ``moonshine`` (Moonshine v2, Useful Sensors): one language per model, no language input.
 
 The Windows pip wheel of sherpa-onnx is CPU-only, so these models always run on the CPU.
 """
@@ -92,6 +93,11 @@ class SherpaModel:
             self._rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(
                 model=str(root / "model.int8.onnx"), tokens=tokens, num_threads=_threads(),
                 language="auto", use_itn=True)
+        elif kind == "moonshine":
+            # Moonshine v2 exports (encoder + merged decoder, ONNX Runtime .ort format).
+            self._rec = sherpa_onnx.OfflineRecognizer.from_moonshine_v2(
+                encoder=str(root / "encoder_model.ort"), decoder=str(root / "decoder_model_merged.ort"),
+                tokens=tokens, num_threads=_threads())
         else:
             raise ValueError(f"unknown sherpa model kind {kind!r}")
 
