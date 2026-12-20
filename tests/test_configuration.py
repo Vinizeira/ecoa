@@ -78,7 +78,7 @@ def test_old_audio_defaults_move_to_continuation_window_but_custom_values_stay(t
 
     config = ConfigStore(tmp_path).load()
 
-    assert config.audio.silence_to_end_ms == 3_000
+    assert config.audio.silence_to_end_ms == 1_200
     assert config.audio.partial_interval_s == 2.0
 
 
@@ -101,7 +101,7 @@ def test_saved_500ms_endpoint_migrates_to_continuation_window(tmp_path) -> None:
 
     config = ConfigStore(tmp_path).load()
 
-    assert config.audio.silence_to_end_ms == 3_000
+    assert config.audio.silence_to_end_ms == 1_200
 
 
 def test_custom_silence_endpoint_is_preserved(tmp_path) -> None:
@@ -113,3 +113,22 @@ def test_custom_silence_endpoint_is_preserved(tmp_path) -> None:
     config = ConfigStore(tmp_path).load()
 
     assert config.audio.silence_to_end_ms == 1_200
+
+
+def test_saved_beam_5_migrates_to_device_aware_default(tmp_path) -> None:
+    (tmp_path / "config.json").write_text(
+        json.dumps({"model": {"final_beam_size": 5}}),
+        encoding="utf-8",
+    )
+
+    assert ConfigStore(tmp_path).load().model.final_beam_size == 0
+
+
+def test_read_aloud_default_moves_off_a_combo_already_in_use(tmp_path) -> None:
+    (tmp_path / "config.json").write_text(
+        json.dumps({"hotkeys": {"toggle_listen": "<ctrl>+<alt>+r"}}),
+        encoding="utf-8",
+    )
+
+    hk = ConfigStore(tmp_path).load().hotkeys
+    assert hk.toggle_listen == "<ctrl>+<alt>+r" and hk.read_aloud == "<ctrl>+<alt>+t"

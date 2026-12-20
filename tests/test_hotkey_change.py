@@ -33,7 +33,7 @@ from ecoa.ui.settings_dialog import HOTKEY_FIELDS, SettingsDialog  # noqa: E402
 CTRL, ALT = Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.AltModifier
 FIELDS = [k for k, _l, _d in HOTKEY_FIELDS]
 NEW = {"push_to_talk": (Qt.Key.Key_P, "<ctrl>+<alt>+p"), "toggle_listen": (Qt.Key.Key_F7, "<ctrl>+<alt>+<f7>"),
-       "toggle_mode": (Qt.Key.Key_9, "<ctrl>+<alt>+9"), "toggle_visibility": (Qt.Key.Key_K, "<ctrl>+<alt>+k")}
+       "toggle_mode": (Qt.Key.Key_9, "<ctrl>+<alt>+9"), "toggle_visibility": (Qt.Key.Key_K, "<ctrl>+<alt>+k"), "read_aloud": (Qt.Key.Key_8, "<ctrl>+<alt>+8")}
 
 
 @pytest.fixture(scope="module")

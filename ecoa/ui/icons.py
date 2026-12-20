@@ -62,6 +62,8 @@ _BODIES: dict[str, str] = {
             'fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/>',
     "search": '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
     "chevron-down": '<path d="M6 9l6 6 6-6"/>',
+    "speaker": '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>'
+               '<path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
     "check": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
 }
 

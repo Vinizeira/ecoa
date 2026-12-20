@@ -358,7 +358,7 @@ class GlassPanel(QWidget):
     """
 
     def __init__(self, parent: "QWidget | None" = None, radius: float = 20.0,
-                 shadow_margin: int = 0, aurora: bool = True) -> None:
+                 shadow_margin: int = 0, aurora: bool = False) -> None:
         require_qt()
         super().__init__(parent)
         self._radius = float(radius)
@@ -428,18 +428,7 @@ class GlassPanel(QWidget):
             glow.setColorAt(0.0, qcolor(accent, 30 if th.is_dark else 22))
             glow.setColorAt(1.0, qcolor(accent, 0))
             p.fillRect(rect, QBrush(glow))
-        sheen = QLinearGradient(rect.topLeft(), QPointF(rect.left(), rect.top() + rect.height() * 0.35))
-        sheen.setColorAt(0.0, QColor(255, 255, 255, 14 if th.is_dark else 60))
-        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
-        p.fillRect(rect, QBrush(sheen))
-        p.restore()
-
-        border = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        border.setColorAt(0.0, qcolor(th.rgba("glass_highlight")))
-        border.setColorAt(1.0, qcolor(th.rgba("glass_border")))
-        p.setPen(QPen(QBrush(border), 1.0))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), r, r)
+        p.restore()                                              # v3.1: no outline, flat fill only
         p.end()
 
 
@@ -468,7 +457,7 @@ class WaveformVisualizer(QWidget):
     RELEASE_S = 0.18
     STALE_S = 0.15
 
-    def __init__(self, bars: int = 40, parent: "QWidget | None" = None, glow: bool = True) -> None:
+    def __init__(self, bars: int = 40, parent: "QWidget | None" = None, glow: bool = False) -> None:
         require_qt()
         super().__init__(parent)
         self._n = max(8, int(bars))
@@ -635,12 +624,15 @@ class StatusDot(QWidget):
     Colour changes cross-fade over ``MOTION['base']`` ms.
     """
 
-    def __init__(self, parent: "QWidget | None" = None, diameter: int = 8) -> None:
+    def __init__(self, parent: "QWidget | None" = None, diameter: int = 8,
+                 color_role: str | None = None) -> None:
         require_qt()
         super().__init__(parent)
         self._d = float(diameter)
         self._key = "ready"
+        self._fixed_role = color_role         # e.g. "on_role" when the dot sits on a filled chip
         self._role, self._pulse = _DOT_STYLE["ready"]
+        self._role = color_role or self._role
         self._color = qcolor(current_theme().rgba(self._role))
         self._t0 = time.monotonic()
         self._timer = QTimer(self)
@@ -660,6 +652,7 @@ class StatusDot(QWidget):
         key = key if key in _DOT_STYLE else "ready"
         self._key = key
         role, pulse = _DOT_STYLE[key]
+        role = self._fixed_role or role
         self._pulse = pulse
         if role != self._role:
             self._role = role
@@ -712,19 +705,10 @@ class StatusDot(QWidget):
         t = time.monotonic() - self._t0
         p.setPen(Qt.PenStyle.NoPen)
 
-        glow_scale, dot_alpha = 1.0, 255
+        dot_alpha = 255
         if self._pulse == "breathe":
             s = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 0.9)
-            glow_scale, dot_alpha = 0.8 + 0.5 * s, int(180 + 75 * s)
-        elif self._pulse == "glow":
-            glow_scale = 1.3
-
-        # Soft glow halo (radial gradient: colour -> transparent).
-        halo = QRadialGradient(c, r * 2.4 * glow_scale)
-        halo.setColorAt(0.0, QColor(col.red(), col.green(), col.blue(), 110))
-        halo.setColorAt(1.0, QColor(col.red(), col.green(), col.blue(), 0))
-        p.setBrush(QBrush(halo))
-        p.drawEllipse(c, r * 2.4 * glow_scale, r * 2.4 * glow_scale)
+            dot_alpha = int(180 + 75 * s)
 
         if self._pulse in ("ring", "ring_fast"):
             period = 0.9 if self._pulse == "ring_fast" else 1.6
@@ -877,7 +861,7 @@ class IconButton(QAbstractButton):
                 p.setBrush(QBrush(g))
             else:
                 p.setBrush(qcolor(th.rgba("input_bg")))
-            p.setPen(QPen(qcolor(th.rgba("glass_highlight"), 60), 1.0))
+            p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(rect)
             base = th.rgba("on_accent") if enabled else th.rgba("text_disabled")
             hover_col = base
@@ -1567,10 +1551,7 @@ class ProgressStrip(QWidget):
         else:
             bar = QRectF(0, 0, r.width() * self._value, r.height())
         if bar.width() > 0:
-            g = QLinearGradient(bar.topLeft(), bar.topRight())
-            g.setColorAt(0.0, qcolor(th.rgba("accent")))
-            g.setColorAt(1.0, qcolor(th.rgba("accent_2")))
-            p.setBrush(QBrush(g))
+            p.setBrush(qcolor(th.rgba("live")))              # v3.1: in-progress is yellow
             p.drawRoundedRect(bar, 2, 2)
         p.end()
 
@@ -1653,7 +1634,7 @@ class Toast(QWidget):
         r = min(12.0, rect.height() / 2.0)
         surface = th.rgba("surface_alt")
         role = th.rgba(self._role)
-        p.setPen(QPen(qcolor(role, 120), 1.0))
+        p.setPen(Qt.PenStyle.NoPen)                               # v3.1: no outlines
         p.setBrush(qcolor(with_alpha(mix(surface, role, 0.10), 246)))
         p.drawRoundedRect(rect, r, r)
         # Leading status dot in the level colour.

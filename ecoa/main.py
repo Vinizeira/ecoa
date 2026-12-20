@@ -239,6 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(gui, "show_gpu_hint"):
         b.gpu_hint.connect(gui.show_gpu_hint, queued)
     b.toggle_visibility.connect(gui.toggle_visibility, queued)
+    b.read_aloud.connect(gui.read_aloud, queued)
 
     gui.requestToggleListen.connect(orch.toggle_listen)
     gui.requestToggleMode.connect(orch.toggle_mode)

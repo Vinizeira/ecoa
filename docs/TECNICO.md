@@ -266,7 +266,7 @@ Campos úteis: `model.initial_prompt` (vocabulário/estilo), `audio.silence_to_e
 |---|---|---|
 | `pre_roll_ms` | 300 ms | Áudio guardado **antes** do onset, para não cortar o começo da primeira palavra. |
 | `partial_interval_s` | 1,0 s | Intervalo entre parciais; cada parcial contém **a fala inteira até o momento** (o texto se auto-corrige). |
-| `silence_to_end_ms` | 700 ms | Silêncio que fecha a fala e emite o final. |
+| `silence_to_end_ms` | 1200 ms | Silêncio que fecha a fala e emite o final. |
 | `max_segment_s` | 30 s | Corte forçado = janela nativa de 30 s do Whisper. |
 | `overlap_s` | 1,0 s | Áudio repetido no início da próxima fala após um corte forçado (não perde palavras na emenda). |
 | `min_speech_ms` | 250 ms | Falas mais curtas são descartadas (a menos que parciais já tenham sido exibidos, aí o final sempre é emitido para não deixar texto cinza pendurado). |
@@ -278,7 +278,7 @@ Todo o tempo é medido em **amostras de áudio**, não em relógio de parede, en
 - Nos **finais**, o faster-whisper ainda aplica o **Silero VAD embutido** (`use_internal_vad`) para aparar ruído/silêncio nas bordas do segmento. É uma segunda opinião, mais precisa que o GMM, barata porque roda só em segmentos já selecionados.
 - **INT8 no CTranslate2**: pesos quantizados reduzem memória e aceleram a CPU com perda de qualidade pequena.
 - **Parciais**: decodificação **gulosa** (`beam_size=1`), temperatura única, sem VAD interno, sem contexto anterior. Priorizam latência.
-- **Finais**: **beam 5** (`final_beam_size`), fallback de temperatura (0 → 0,6) e `initial_prompt` com o final anterior. Priorizam qualidade.
+- **Finais**: **beam 2 na CPU e 5 na GPU** (`final_beam_size=0`, automático; um valor explícito vale), fallback de temperatura (0 → 0,6) e `initial_prompt` com o final anterior. Priorizam qualidade.
 - **Parciais velhos são pulados** em `main.py`: se já existe áudio mais novo na fila, o parcial antigo é descartado antes de gastar centenas de ms em um texto que seria substituído.
 - **Pós-processamento** (`TextCleaner`) antes de exibir/digitar: veja a [seção 6.c](#c-tratamento-de-erros).
 
@@ -312,7 +312,7 @@ Análise de produto: o que faz um ditado local parecer "premium" não é só a a
 Lógica do commit parcial → final (em `Orchestrator._process`):
 
 ```python
-ev = transcriber.transcribe(seg, prompt=prompt)      # parcial: guloso; final: beam 5
+ev = transcriber.transcribe(seg, prompt=prompt)      # parcial: guloso; final: beam 2 (CPU) ou 5 (GPU)
 ev.text = cleaner.clean(ev.text, previous=last_final, is_final=seg.is_final)
 bridge.transcript.emit(ev)                           # GUI: parcial vira cinza, final vira branco
 if seg.is_final:

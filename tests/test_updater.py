@@ -349,14 +349,14 @@ def test_docked_window_has_hidden_update_notice(app, settings):
 def test_settings_dialog_update_controls(app):
     from ecoa.ui.settings_dialog import SettingsDialog
 
-    class AdvancedOnly(SettingsDialog):
-        """Only the "Avançado" page: the full dialog would list microphones and read the
-        credential store, which tests must not touch."""
+    class AboutOnly(SettingsDialog):
+        """Only the "Sobre & atualizações" page: the full dialog would list microphones and
+        read the credential store, which tests must not touch."""
 
         def _build(self, values):
-            self.page = self._page_performance(values)
+            self.page = self._page_about(values)
 
-    dlg = AdvancedOnly({"auto_update_check": False}, None, has_gpu=False)
+    dlg = AboutOnly({"auto_update_check": False}, None, has_gpu=False)
     try:
         assert dlg.auto_update.isChecked() is False
         hits = []
@@ -366,3 +366,72 @@ def test_settings_dialog_update_controls(app):
     finally:
         dlg.deleteLater()
         app.processEvents()
+
+
+# =========================================================================== release list
+def test_list_releases_parses_sorts_and_filters():
+    data = [release("v0.1.2"), release("v0.1.10"), release("v0.2.0-rc1", prerelease=True),
+            release("v0.1.3", draft=True), release("v0.1.5", url="https://evil.example/x.exe"),
+            {"tag_name": "v0.1.1", "assets": []}, "junk"]
+    http = FakeHttp(data)
+    infos = updater.list_releases(http=http)
+    assert [i.version for i in infos] == ["0.1.10", "0.1.2"]
+    assert http.calls == [updater.LIST_URL]
+    assert infos[0].sha256 == DIGEST and infos[0].asset_name == "Ecoa-Setup-0.1.10.exe"
+
+
+def test_list_releases_errors_become_update_error():
+    with pytest.raises(updater.UpdateError):
+        updater.list_releases(http=FakeHttp(error=OSError("offline")))
+    with pytest.raises(updater.UpdateError):
+        updater.list_releases(http=FakeHttp({"message": "rate limited"}))
+
+
+def test_about_page_builds_and_lists_versions(app, monkeypatch):
+    from ecoa.ui import about_page
+    from ecoa.ui.settings_dialog import SettingsDialog
+
+    class AboutOnly(SettingsDialog):
+        def _build(self, values):
+            self.page = self._page_about(values)
+
+    fake = FakeHttp([release("v0.1.2")])
+    real = updater.list_releases
+    monkeypatch.setattr(updater, "list_releases", lambda **_k: real(http=fake))
+    assert about_page.open_url("https://evil.example/") is False
+    opened = []
+    monkeypatch.setattr(about_page, "open_url", lambda u: opened.append(u))
+    dlg = AboutOnly({}, None, has_gpu=False)
+    try:
+        page = dlg.page
+        assert set(page.sections) == {"Versão", "Feito por", "Atualizações",
+                                      "Versões anteriores", "Contribuir", "Informações"}
+        page.sections["Contribuir"].header.setChecked(True)
+        assert page.sections["Contribuir"].content.isHidden() is False
+        got = []
+        dlg.installVersionRequested.connect(got.append)
+        page._run = lambda fn: fn()
+        page.load_versions()
+        app.processEvents()
+        assert page.versions_box.count() == 1
+        row = page.versions_box.itemAt(0).widget()
+        row.findChildren(QtWidgets.QPushButton)[-1].click()
+        assert got and got[0].version == "0.1.2"
+        page.btn_github.click()
+        assert opened == [about_page.AUTHOR_URL]
+    finally:
+        dlg.deleteLater()
+        app.processEvents()
+
+
+def test_check_during_download_keeps_the_target(app, settings):
+    from ecoa.ui.updates import UpdateController
+
+    ctl = UpdateController(settings, http=FakeHttp(release()), current="0.1.2", run_async=lambda fn: fn())
+    old = object()
+    ctl.info, ctl.downloading = old, True          # an older release is downloading
+    got = []
+    ctl.available.connect(lambda info: got.append(info))
+    ctl.check(manual=True)
+    app.processEvents()
+    assert ctl.info is old and got == []
