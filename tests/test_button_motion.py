@@ -18,10 +18,11 @@ def _run(x: float, target: float, params: tuple[float, float], ms: int) -> list[
 
 
 def test_release_springs_back_with_light_overshoot_and_settles():
-    xs = _run(0.96, 1.0, SPRING_RELEASE, 600)
-    assert 1.002 < max(xs) < 1.006                         # light overshoot: 5-15 % of the travel
+    start = uc.ButtonMotion.PRESS_SCALE
+    xs = _run(start, 1.0, SPRING_RELEASE, 600)
+    assert 0.02 < (max(xs) - 1.0) / (1.0 - start) < 0.06   # bounce 0.3 at most: ~4 % of the travel
     settle = next(i for i, x in enumerate(xs) if all(abs(y - 1.0) < 5e-4 for y in xs[i:]))
-    assert 0.18 < settle * DT < 0.26                       # ~225 ms; with the ~100 ms squash, ~320 ms total
+    assert 0.15 < settle * DT <= 0.21                      # ~200 ms: release stays snappy
     assert min(xs[len(xs) // 3:]) > 1.0 - 5e-4             # no visible second bounce
     assert abs(xs[-1] - 1.0) < 1e-4                        # no lingering wobble
 
@@ -40,7 +41,7 @@ def test_retarget_keeps_velocity():
     assert abs(x2 - x) < 0.002                             # release continues from here: no jump
 
 
-def test_press_release_smoke_offscreen(app, monkeypatch):
+def test_press_release_smoke_offscreen(app, monkeypatch, caplog):
     QtWidgets = pytest.importorskip("PyQt6.QtWidgets")
     QtCore = pytest.importorskip("PyQt6.QtCore")
     QtTest = pytest.importorskip("PyQt6.QtTest")
@@ -60,11 +61,22 @@ def test_press_release_smoke_offscreen(app, monkeypatch):
         motion = btn.findChild(uc.ButtonMotion)
         QtTest.QTest.mousePress(btn, QtCore.Qt.MouseButton.LeftButton)
         QtTest.QTest.qWait(120)
-        assert motion._spring.value < 0.975
+        assert motion._spring.value < 0.985
         QtTest.QTest.mouseRelease(btn, QtCore.Qt.MouseButton.LeftButton)
         QtTest.QTest.qWait(500)
         assert motion._spring.value == 1.0 and btn.size() == size
         dlg.grab()                                         # paint path through the effect
+        btn.setCheckable(True)
+        btn.toggle()                                       # state shows through QSS; no extra motion
+        assert motion._spring.value == 1.0 and not motion._spring._timer.isActive()
+        QtTest.QTest.mousePress(btn, QtCore.Qt.MouseButton.LeftButton)
+        btn.hide()                                         # hidden mid-press: reshows at rest, effect off
+        assert motion._spring.value == 1.0 and motion._fx.lift == 0.0 and not btn.graphicsEffect().isEnabled()
+        btn.show()
+        QtTest.QTest.mouseRelease(btn, QtCore.Qt.MouseButton.LeftButton)
+        motion._on_lift(-1.0)
+        btn.grab()                                         # resting lift paints at a whole device pixel
+        assert "draw failed" not in caplog.text            # draw() logs instead of raising
         btn.setEnabled(False)
         assert not btn.graphicsEffect().isEnabled()
         dlg.close()

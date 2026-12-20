@@ -152,7 +152,7 @@ def ease_out_cubic(t: float) -> float:
 
 # Springs (motion/popmotion style): (stiffness, damping) for unit mass.
 SPRING_PRESS = (1600.0, 80.0)     # critically damped (zeta 1.0): ~100 ms squash, no bounce
-SPRING_RELEASE = (700.0, 32.0)    # zeta ~0.6: ~8 % overshoot of the travel, settles in ~225 ms
+SPRING_RELEASE = (700.0, 37.0)    # zeta ~0.7 (bounce 0.3): ~4 % overshoot of the travel, settles in ~200 ms
 
 
 def spring_step(x: float, v: float, target: float, k: float, c: float, dt: float) -> tuple[float, float]:
@@ -786,12 +786,6 @@ class Spring(QObject):
         self.target, self._params = float(target), params
         self._run()
 
-    def kick(self, velocity: float) -> None:
-        """Nudge without moving the target (toggle settle)."""
-        self.velocity += velocity
-        self._params = SPRING_RELEASE
-        self._run()
-
     def snap(self, value: float) -> None:
         self._timer.stop()
         self.value = self.target = float(value)
@@ -838,7 +832,9 @@ class _MotionEffect(QGraphicsEffect):
             c = self.sourceBoundingRect(Qt.CoordinateSystem.LogicalCoordinates).center()
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            painter.translate(c.x(), c.y() + self.lift)
+            dpr = painter.device().devicePixelRatioF()
+            # whole device pixels: a resting 1 px lift at 125/150 % scaling would blur the label
+            painter.translate(c.x(), c.y() + round(self.lift * dpr) / dpr)
             painter.scale(self.scale, self.scale)
             painter.translate(-c.x(), -c.y())
             painter.drawPixmap(offset, pix)
@@ -848,15 +844,16 @@ class _MotionEffect(QGraphicsEffect):
 
 
 class ButtonMotion(QObject):
-    """Press squash (96 %), spring release with light overshoot, 1 px hover lift, toggle settle.
+    """Press squash (98 %), spring release with light overshoot, 1 px hover lift.
+
+    The squash is small because the QSS lip already sinks the button 2-3 px on press.
 
     The graphics effect is enabled only while the button is off rest (moving or hovered),
     like IconButton's glow, so idle buttons render normally.
     """
 
-    PRESS_SCALE = 0.96
+    PRESS_SCALE = 0.98
     HOVER_LIFT = -1.0       # px
-    TOGGLE_KICK = -0.8      # scale units / s; dips to ~98 % and springs back
 
     def __init__(self, button: "QPushButton") -> None:
         super().__init__(button)
@@ -871,7 +868,6 @@ class ButtonMotion(QObject):
         self._hover.valueChanged.connect(self._on_lift)
         button.pressed.connect(self._pressed)
         button.released.connect(self._released)
-        button.toggled.connect(self._toggled)
         button.installEventFilter(self)
 
     def _pressed(self) -> None:
@@ -879,10 +875,6 @@ class ButtonMotion(QObject):
 
     def _released(self) -> None:
         self._spring.to(1.0, SPRING_RELEASE)
-
-    def _toggled(self, _checked: bool) -> None:
-        if self._btn.isVisible() and self._btn.isEnabled():
-            self._spring.kick(self.TOGGLE_KICK)
 
     def _lift_to(self, end: float) -> None:
         if reduced_motion():
@@ -915,10 +907,10 @@ class ButtonMotion(QObject):
             self._lift_to(self.HOVER_LIFT)
         elif t == QEvent.Type.Leave:
             self._lift_to(0.0)
-        elif t == QEvent.Type.EnabledChange and not self._btn.isEnabled():
+        elif t == QEvent.Type.Hide or (t == QEvent.Type.EnabledChange and not self._btn.isEnabled()):
             self._hover.stop()
             self._fx.lift = 0.0
-            self._spring.snap(1.0)      # disabled buttons do not move
+            self._spring.snap(1.0)      # disabled buttons do not move; hidden ones reshow at rest
         return False
 
 
