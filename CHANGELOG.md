@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 - 2026-12-20
+
+### Added
+- **Eco reacts:** blinks while idle, laughs when clicked, gets shy on hover, wears shades on GPU, celebrates every 100 dictations, shows love when you copy from history, looks surprised when listening starts and confused when nothing was heard.
+
 ## 0.2.0 - 2026-12-20
 
 ### Added
