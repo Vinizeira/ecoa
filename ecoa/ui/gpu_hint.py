@@ -73,7 +73,7 @@ def _button(text: str, variant: str, parent: "QWidget") -> "QPushButton":
 class GpuHintNotice(QFrame):
     """Info card in the docked window; hidden until :meth:`show_hint`."""
 
-    enableRequested = pyqtSignal()      # "Ativar" / "Baixar aceleração" -> open Settings
+    enableRequested = pyqtSignal()      # "Ativar aceleração" / "Baixar e ativar" -> open Settings
     dismissed = pyqtSignal()            # "Agora não"
     neverRequested = pyqtSignal()       # "Não mostrar de novo"
 
@@ -91,7 +91,7 @@ class GpuHintNotice(QFrame):
         self.detail = QLabel("", self)
         self.detail.setProperty("role", "description")
         self.detail.setWordWrap(True)
-        self.btn_enable = _button("Ativar", "primary", self)
+        self.btn_enable = _button("Ativar aceleração", "primary", self)
         self.btn_later = _button("Agora não", "ghost", self)
         self.btn_never = _button("Não mostrar de novo", "ghost", self)
         self.btn_enable.clicked.connect(lambda *_: self._enable())
@@ -113,12 +113,12 @@ class GpuHintNotice(QFrame):
         if kind == "cuda":
             self.title.setText(CUDA_TITLE)
             self.detail.setText(CUDA_DETAIL)
-            self.btn_enable.setText("Baixar aceleração")
+            self.btn_enable.setText(f"Baixar e ativar ({gpu_setup.CUDA_DOWNLOAD_ESTIMATE_LABEL})")
             self.btn_never.hide()
         else:
             self.title.setText(AUTO_TITLE)
             self.detail.setText(AUTO_DETAIL)
-            self.btn_enable.setText("Ativar")
+            self.btn_enable.setText("Ativar aceleração")
             self.btn_never.show()
         self.show()
 
