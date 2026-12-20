@@ -35,6 +35,7 @@ from .ui_components import (
     apply_drop_shadow,
     guarded,
     qcolor,
+    reduced_motion,
     require_qt,
     subscribe_weak,
 )
@@ -129,6 +130,9 @@ class ToggleSwitch(QAbstractButton):
 
     def _on_toggled(self, on: bool) -> None:
         self._anim.stop()
+        if reduced_motion():
+            self._on_anim(1.0 if on else 0.0)
+            return
         self._anim.setStartValue(self._pos)
         self._anim.setEndValue(1.0 if on else 0.0)
         self._anim.start()

@@ -323,7 +323,7 @@ class PremiumUI(QObject):
         d.requestToggleMode.connect(self.requestToggleMode.emit)
         d.requestContextMenu.connect(self._popup_menu)
         d.requestPositionMenu.connect(self._popup_position_menu)
-        d.history.copied.connect(lambda _t: (self.toast("Copiado", "success", 1200), self._mascot_react("love")))
+        d.history.copied.connect(lambda _t: self._mascot_react("love"))     # the card swaps to "Copiado" inline
         d.history.keepRequested.connect(self.requestKeepEntry.emit)
         d.history.correctionUndoRequested.connect(self.requestCorrectionUndo.emit)
         n, u = d.update_notice, self.updates
