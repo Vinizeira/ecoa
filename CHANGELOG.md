@@ -1,9 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-20
 
 ### Added
 - **SRT meeting export:** export the meeting transcript as SubRip subtitles (.srt), timed from the first line.
+- **Read aloud:** a shortcut, menu entry and header button read the last transcript with the Windows voice.
+- **About page:** Settings shows the version, release notes and earlier releases you can reinstall.
+- **Eco reactions:** nine new mascot poses (blink, celebrate, laugh, shy, cool, love, surprised, confused, wink).
+
+### Changed
+- **New look (v3):** flat design with no gradients, glow or outlines; black and graphite dark theme and a new light theme.
+- **Colour by role:** green for the main action, the app colour for selection, yellow for what is live, filled status chips; every state also has a text label.
+- **App colour:** pick any accent in Settings; the "Personalizado" theme folds into dark plus your colour, and the old cyan default moves to the new purple.
+- **New Eco:** redrawn mascot in grape and green.
+- **Faster finals on CPU:** the final pass picks its beam by device (2 on CPU, 5 on GPU) and reuses the encoder output.
+- **Pause before finishing:** default silence that closes a sentence is now 1200 ms.
+
+### Fixed
+- **Header status** no longer slides under the window buttons.
 
 ## 0.1.12 - 2026-12-17
 
