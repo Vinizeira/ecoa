@@ -44,7 +44,7 @@ log = logging.getLogger(__name__)
 
 if QT_AVAILABLE:
     from PyQt6.QtCore import QEasingCurve, QObject, QPoint, QRectF, Qt, QTimer, QVariantAnimation, pyqtSignal
-    from PyQt6.QtGui import QColor, QGuiApplication, QPainter
+    from PyQt6.QtGui import QColor, QGuiApplication, QPainter, QPen
     from PyQt6.QtWidgets import (
         QAbstractButton,
         QButtonGroup,
@@ -73,6 +73,9 @@ else:  # pragma: no cover
         pass
 
     class QAbstractButton(QWidget):  # type: ignore[no-redef]
+        pass
+
+    class QPushButton(QAbstractButton):  # type: ignore[no-redef]
         pass
 
     def pyqtSignal(*_a: Any, **_k: Any) -> Any:  # type: ignore[no-redef]
@@ -169,6 +172,26 @@ class ToggleSwitch(QAbstractButton):
 
 
 # =========================================================================== GpuInstaller
+class _Swatch(QPushButton):
+    """Accent swatch. Its fill is data and Tab lands on the checked one, so keyboard focus paints
+    a ring with a panel-coloured gap (readable on any fill, unlike the checked ring that hugs it).
+    QSS cannot: per-side border brushes and content clipping both lose the round shape."""
+
+    def paintEvent(self, event: Any) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if not self.hasFocus():
+            return
+        th = current_theme()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        r = QRectF(self.rect())
+        for inset, key in ((1.0, "text"), (3.0, "surface")):     # 2 px ring over the border, 2 px gap
+            p.setPen(QPen(qcolor(th.rgba(key)), 2.0))
+            p.drawRoundedRect(r.adjusted(inset, inset, -inset, -inset), 14 - inset, 14 - inset)
+        p.end()
+
+
 class GpuInstaller(QObject):
     """Downloads the NVIDIA CUDA runtime in a worker thread; signals reach the GUI thread."""
 
@@ -258,6 +281,11 @@ class SettingsDialog(QDialog):
         outer.addWidget(self.panel)
         self._build(values)
         self.setFixedSize(self.WIDTH + 48, self.HEIGHT + 56)
+        # On show QDialog moves focus to the default button when the focus widget is NoFocus,
+        # painting a ring nobody asked for. A ClickFocus panel (not a Tab stop) holds focus
+        # instead: the first Tab reveals the ring; Enter/Esc still reach the dialog.
+        self.panel.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.panel.setFocus()
 
     # ------------------------------------------------------------------ frame
     def _build(self, values: dict[str, Any]) -> None:
@@ -307,7 +335,6 @@ class SettingsDialog(QDialog):
         self.btn_save.clicked.connect(lambda *_: self._save())
         foot.addWidget(cancel)
         foot.addWidget(self.btn_save)
-        root.addLayout(foot)
 
         from .settings_sections import CleanupPage, MicrophonePage, ModelsPage, WordsPage
 
@@ -324,6 +351,9 @@ class SettingsDialog(QDialog):
         self.add_page("advanced", "Avançado", self._page_performance(values))
         self.about_page = self._page_about(values)
         self.add_page("about", "Sobre && atualizações", self.about_page)
+        # Parented after the pages: a widget joins the Tab chain when it joins the window, so
+        # the order is nav -> page -> Cancelar/Salvar.
+        root.addLayout(foot)
         self.use_gpu.toggled.connect(self.models_page.set_use_gpu)
         for page in (self.models_page, self.mic_page, self.words_page, self.cleanup_page):
             self.add_values_provider(page.values)
@@ -339,7 +369,6 @@ class SettingsDialog(QDialog):
         btn = _role(QPushButton(title), "nav")
         btn.setCheckable(True)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._nav_group.addButton(btn)
         self._nav.insertWidget(self._nav.count() - 1, btn)
         scroll = QScrollArea()
@@ -444,7 +473,7 @@ class SettingsDialog(QDialog):
         self.swatch_group.setExclusive(True)
         self._swatches: dict[str, QPushButton] = {}
         for hx in ACCENT_SWATCHES:
-            sw = _role(QPushButton(), "swatch")
+            sw = _role(_Swatch(), "swatch")
             sw.setCheckable(True)
             sw.setCursor(Qt.CursorShape.PointingHandCursor)
             sw.setToolTip(hx)

@@ -194,3 +194,119 @@ def test_settings_dialog_smoke_offscreen(app, monkeypatch):
         app.processEvents()
     finally:
         app.removeEventFilter(uc._installer)
+
+
+ROLE_PROPS = [{}, {"variant": "primary"}, {"variant": "ghost"}, {"role": "chip"},
+              {"role": "chip", "tone": "neutral"}, {"role": "segment"}, {"role": "nav"},
+              {"role": "copy"}, {"role": "swatch"}, {"role": "hotkey"}]
+
+
+@pytest.mark.parametrize("props", ROLE_PROPS, ids=lambda p: "-".join(p.values()) or "default")
+def test_every_role_keeps_its_box_across_states(panel, app, props):
+    from PyQt6.QtCore import Qt
+    btn, _ = panel(checked=False, **props)
+    btn.window().activateWindow()
+
+    def size():
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
+        return btn.sizeHint()
+
+    rest = size()
+    btn.setFocus(Qt.FocusReason.TabFocusReason)
+    app.processEvents()
+    assert btn.hasFocus() and size() == rest, "focus"
+    btn.setDown(True)
+    assert size() == rest, "pressed"
+    btn.setDown(False)
+    btn.setChecked(True)
+    assert size() == rest, "checked"
+    btn.setEnabled(False)
+    assert size() == rest, "disabled"
+
+
+@pytest.mark.parametrize("mode", ["dark", "light"])
+def test_collapsed_lip_reads_on_the_pressed_face(mode):
+    from ecoa.ui.settings_dialog import ACCENT_SWATCHES
+    from ecoa.ui.theme import Theme, contrast_ratio
+    for hx in ACCENT_SWATCHES:
+        th = Theme(mode, hx)
+        assert contrast_ratio(th.rgba("accent_pressed"), th.rgba("accent_lip")) >= 1.3, hx
+
+
+def test_settings_dialog_opens_without_a_focus_ring(app, monkeypatch):
+    QtWidgets = pytest.importorskip("PyQt6.QtWidgets")
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from ecoa.ui.settings_dialog import SettingsDialog
+
+    monkeypatch.setattr(uc, "_installer", None)
+    uc.install_button_motion(app)
+    try:
+        dlg = SettingsDialog({}, None, has_gpu=False)
+        saved = []
+        dlg.btn_save.clicked.disconnect()
+        dlg.btn_save.clicked.connect(lambda *_: saved.append(1))
+        dlg.show()
+        dlg.activateWindow()
+        app.processEvents()
+        assert app.focusWidget() is not None
+        assert not isinstance(app.focusWidget(), QtWidgets.QPushButton)   # no ring until Tab
+        QTest.keyClick(app.focusWidget(), Qt.Key.Key_Return)
+        assert saved == [1]                                                # Enter = default button
+        QTest.keyClick(app.focusWidget(), Qt.Key.Key_Tab)
+        assert isinstance(app.focusWidget(), QtWidgets.QPushButton)        # first Tab shows it
+        dlg.close()
+        dlg.deleteLater()
+        app.processEvents()
+    finally:
+        app.removeEventFilter(uc._installer)
+
+
+def test_settings_nav_and_section_headers_are_keyboard_reachable(app, monkeypatch):
+    QtWidgets = pytest.importorskip("PyQt6.QtWidgets")
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from ecoa.ui.settings_dialog import SettingsDialog
+
+    monkeypatch.setattr(uc, "_installer", None)
+    uc.install_button_motion(app)
+    try:
+        dlg = SettingsDialog({}, None, has_gpu=False)
+        dlg.show()
+        dlg.activateWindow()
+        app.processEvents()
+
+        def tab():
+            QTest.keyClick(app.focusWidget(), Qt.Key.Key_Tab)
+            app.processEvents()
+            return app.focusWidget()
+
+        nav = tab()
+        assert nav.property("role") == "nav" and nav.isChecked()            # nav before the page
+        QTest.keyClick(nav, Qt.Key.Key_Down)
+        assert app.focusWidget().property("role") == "nav" and dlg._stack.currentIndex() == 1
+        stops = [tab() for _ in range(30)]
+        page = dlg._stack.currentWidget()
+        names = [getattr(w, "text", lambda: "")() for w in stops]
+        first_foot = names.index("Cancelar")
+        assert first_foot > 0 and all(page.isAncestorOf(w) or w is page for w in stops[:first_foot])
+        assert names[first_foot + 1] == "Salvar"                             # page, then footer
+
+        dlg.show_page("about")
+        app.processEvents()
+        headers = [b for b in dlg.about_page.findChildren(QtWidgets.QPushButton)
+                   if b.property("role") == "section-header"]
+        assert headers and all(h.focusPolicy() == Qt.FocusPolicy.TabFocus for h in headers)
+        h = headers[0]
+        h.setFocus(Qt.FocusReason.TabFocusReason)
+        size, was = h.sizeHint(), h.isChecked()
+        QTest.keyClick(h, Qt.Key.Key_Space)
+        assert h.isChecked() != was and h.sizeHint() == size                # Space toggles, same box
+        QTest.keyClick(h, Qt.Key.Key_Return)
+        assert h.isChecked() == was                                          # Enter toggles too
+        dlg.close()
+        dlg.deleteLater()
+        app.processEvents()
+    finally:
+        app.removeEventFilter(uc._installer)
