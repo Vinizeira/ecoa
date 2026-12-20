@@ -238,8 +238,10 @@ class PremiumUI(QObject):
             "model_size": str(getattr(mc, "model_size", None) or s.value("settings/model_size", "small") or "small"),
             "language": None if lang in (None, "", "auto") else str(lang),
             "opacity": max(0.4, min(1.0, opacity)),
-            "theme": theme if theme in THEMES else "dark",
-            "accent": str(s.value("settings/accent", DEFAULT_ACCENT) or DEFAULT_ACCENT),
+            "theme": "light" if theme == "light" else "dark",    # v3: "custom" folded into dark + accent
+            # v3: the old signature cyan was the default, not a choice; move it to the new default.
+            "accent": DEFAULT_ACCENT if str(s.value("settings/accent", "") or "").upper() in ("", "#22D3EE")
+            else str(s.value("settings/accent")),
             "island_position": island_position,
             "idle_unload_min": int(getattr(mc, "idle_unload_min", 10) if mc is not None else 10),
             "native_backdrop": bool(backdrop),
@@ -418,6 +420,8 @@ class PremiumUI(QObject):
         self._act_export_txt.triggered.connect(lambda *_: self._export_meeting("txt"))
         self._act_export_md = self.menu.addAction("Exportar reunião como Markdown…")
         self._act_export_md.triggered.connect(lambda *_: self._export_meeting("md"))
+        self._act_export_srt = self.menu.addAction("Exportar reunião como legenda (.srt)…")
+        self._act_export_srt.triggered.connect(lambda *_: self._export_meeting("srt"))
         self._act_update = self.menu.addAction("Verificar atualizações")
         self._act_update.triggered.connect(lambda *_: self._on_update_action())
         self._act_settings = self.menu.addAction("Configurações…")
@@ -881,7 +885,8 @@ class PremiumUI(QObject):
         self._act_copy.setEnabled(bool(self.last_text))
         meeting = bool(self._prefs.get("meeting_mode", False))
         has_entries = bool(self.dock.history.finals)
-        for action in (self._act_summary, self._act_export_txt, self._act_export_md):
+        for action in (self._act_summary, self._act_export_txt, self._act_export_md,
+                       self._act_export_srt):
             action.setVisible(meeting)
             action.setEnabled(meeting and has_entries)
         info = self.updates.info
@@ -929,11 +934,14 @@ class PremiumUI(QObject):
 
     @guarded
     def _export_meeting(self, fmt: str) -> None:
-        from ecoa.application.meeting import export_markdown, export_text
+        from ecoa.application.meeting import export_markdown, export_srt, export_text
         entries = self.dock.history.export_entries
         if not entries:
             return
-        markdown = fmt == "md"
+        name, file_filter, render = {
+            "md": ("reuniao.md", "Markdown (*.md)", export_markdown),
+            "srt": ("reuniao.srt", "Legenda SubRip (*.srt)", export_srt),
+        }.get(fmt, ("reuniao.txt", "Texto (*.txt)", export_text))
         answer = QMessageBox.question(
             self.dock, "Exportar reunião localmente",
             "Exportar somente o texto final confirmado para um arquivo neste dispositivo?\n"
@@ -944,17 +952,13 @@ class PremiumUI(QObject):
         if answer != QMessageBox.StandardButton.Yes:
             return
         path, _selected = QFileDialog.getSaveFileName(
-            self.dock, "Exportar reunião localmente",
-            "reuniao.md" if markdown else "reuniao.txt",
-            "Markdown (*.md)" if markdown else "Texto (*.txt)",
+            self.dock, "Exportar reunião localmente", name, file_filter,
         )
         if not path:
             return
         from pathlib import Path
         try:
-            Path(path).write_text(
-                export_markdown(entries) if markdown else export_text(entries), encoding="utf-8"
-            )
+            Path(path).write_text(render(entries), encoding="utf-8")
         except OSError as exc:
             QMessageBox.warning(self.dock, "Falha ao exportar", f"Não foi possível salvar o arquivo local: {exc}")
             return

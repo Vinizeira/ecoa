@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/faster--whisper-CTranslate2-orange?style=for-the-badge" alt="faster-whisper" />
   <img src="https://img.shields.io/badge/sherpa--onnx-Modelos-5C6BC0?style=for-the-badge" alt="sherpa-onnx" />
   <img src="https://img.shields.io/badge/Windows-10%2F11-0078D6?style=for-the-badge" alt="Windows" />
-  <img src="https://img.shields.io/badge/Vers%C3%A3o-0.1.12-8A2BE2?style=for-the-badge" alt="Versão 0.1.12" />
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-0.2.0-8A2BE2?style=for-the-badge" alt="Versão 0.2.0" />
   <img src="https://img.shields.io/badge/Licen%C3%A7a-GPL%20v3-blue?style=for-the-badge" alt="Licença: GPL v3" />
   <img src="https://img.shields.io/badge/Status-Em%20desenvolvimento-yellow?style=for-the-badge" alt="Status: em desenvolvimento" />
 </p>
@@ -56,7 +56,7 @@ Todo o áudio e os ditados ficam no PC. Histórico e configurações são salvos
 - 🗣️ **Vocabulário e vícios de linguagem:** adicione palavras ou correções, remova vícios comuns ("é…", "tipo…") e, se quiser, use o título da janela ativa como dica para a transcrição.
 - **Correções de frases:** ative a detecção por repetição nas configurações de Palavras; repita naturalmente a frase corrigida e o Ecoa substitui uma correspondência de alta confiança no histórico, com opção para desfazer. Repetições ambíguas ficam separadas, e o modo digitação mantém as duas falas.
 - **Perfis de escrita e modelos pessoais:** escolha um perfil e gerencie modelos reutilizáveis, inclusive com várias linhas, localmente nas Configurações.
-- **Notas de reunião:** peça um resumo após confirmar o envio do texto ou exporte a transcrição para TXT/Markdown local, com horários e falantes.
+- **Notas de reunião:** peça um resumo após confirmar o envio do texto ou exporte a transcrição para TXT/Markdown ou legenda SRT local, com horários e falantes.
 - **Revisão e desempenho:** transcrições com baixa confiança ficam marcadas para revisão; o tempo local de inferência e o fator de tempo real aparecem em cada resultado.
 - **Posição da pílula:** altere a posição pelos menus rápidos e de contexto; a escolha fica indicada e salva imediatamente.
 - ✨ **Transcrição ao vivo:** WebRTC VAD (ou um detector de energia como alternativa) segmenta a fala e mostra prévias parciais antes do texto final.

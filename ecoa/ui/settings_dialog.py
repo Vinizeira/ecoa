@@ -32,7 +32,6 @@ from .ui_components import (
     QT_AVAILABLE,
     GlassPanel,
     IconButton,
-    ProgressStrip,
     apply_drop_shadow,
     guarded,
     qcolor,
@@ -89,7 +88,8 @@ ISLAND_POSITIONS: tuple[tuple[str, str], ...] = (
     ("right", "Lateral direita (vertical)"),
 )
 
-ACCENT_SWATCHES = [DEFAULT_ACCENT, ALT_ACCENT, "#34D399", "#F59E0B", "#F472B6"]
+# uva, broto, coral, sol, céu, chiclete (approved v3 board)
+ACCENT_SWATCHES = [DEFAULT_ACCENT, ALT_ACCENT, "#FF6A55", "#FFC229", "#3AA8FF", "#FF5DB1"]
 
 HOTKEY_FIELDS: list[tuple[str, str, str]] = [
     # key in HotkeyConfig, label, default
@@ -419,7 +419,7 @@ class SettingsDialog(QDialog):
         self.theme_group = QButtonGroup(self)
         self.theme_group.setExclusive(True)
         self._theme_buttons: dict[str, QPushButton] = {}
-        for key, label in (("dark", "Escuro"), ("light", "Claro"), ("custom", "Personalizado")):
+        for key, label in (("dark", "Escuro"), ("light", "Claro")):
             b = _role(QPushButton(label), "segment")
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -434,7 +434,7 @@ class SettingsDialog(QDialog):
         acc = QHBoxLayout(self.accent_row)
         acc.setContentsMargins(0, 0, 0, 0)
         acc.setSpacing(8)
-        acc.addWidget(QLabel("Cor de destaque"))
+        acc.addWidget(QLabel("Cor do app"))
         acc.addStretch(1)
         self.swatch_group = QButtonGroup(self)
         self.swatch_group.setExclusive(True)
@@ -461,27 +461,6 @@ class SettingsDialog(QDialog):
         self.accent_hint.setWordWrap(True)
         lay.addWidget(self.accent_hint)
 
-        # Live sample: what the theme / accent / opacity choices look like on real controls.
-        sep = _role(QFrame(), "separator")
-        sep.setFixedHeight(1)
-        lay.addWidget(sep)
-        lay.addWidget(_role(QLabel("PRÉVIA"), "heading"))
-        sample = _role(QFrame(), "segmented")
-        sl = QHBoxLayout(sample)
-        sl.setContentsMargins(12, 12, 12, 12)
-        sl.setSpacing(12)
-        ok = QPushButton("Começar a ouvir")
-        ok.setProperty("variant", "primary")
-        ok.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        chip = _role(QLabel("PT"), "chip", tone="neutral", size="small")
-        accent_chip = _role(QLabel("OVERLAY"), "chip")
-        bar = ProgressStrip()
-        bar.set_value(0.6)
-        sl.addWidget(ok)
-        sl.addWidget(accent_chip)
-        sl.addWidget(chip)
-        sl.addWidget(bar, 1)
-        lay.addWidget(sample)
         lay.addStretch(1)
 
         self.opacity.valueChanged.connect(lambda *_: self._on_preview())
@@ -665,8 +644,7 @@ class SettingsDialog(QDialog):
             "island_position": str(self.island_position.currentData() or "top"),
             "opacity": round(self.opacity.value() / 100.0, 2),
             "theme": theme,
-            # Dark / Light ship with the signature cyan; Custom = dark glass + picked accent.
-            "accent": self._accent if theme == "custom" else DEFAULT_ACCENT,
+            "accent": self._accent,                       # v3: the chosen colour works on both themes
             "idle_unload_min": int(self.idle.currentData() or 0),
             "native_backdrop": bool(self.backdrop.isChecked()),
             "use_gpu": bool(self.use_gpu.isChecked()),
@@ -745,14 +723,8 @@ class SettingsDialog(QDialog):
         self._on_preview()
 
     def _sync_accent_enabled(self) -> None:
-        """Swatches are always shown. On the dark theme picking one switches to Personalizado
-        (dark glass + that accent); the light theme keeps its fixed accent."""
-        light = self.theme_key() == "light"
-        for b in (*self._swatches.values(), self._pick_btn):
-            b.setEnabled(not light)
-        self.accent_hint.setText("O tema Claro usa a cor padrão. Escolha Escuro ou Personalizado "
-                                 "para trocar a cor de destaque." if light else
-                                 "Escolher uma cor usa o tema Personalizado (vidro escuro com a sua cor).")
+        """v3: the app colour applies to both themes, so the swatches are always enabled."""
+        self.accent_hint.setText("Botões, seleção e destaques. O Eco continua roxo.")
 
     @guarded
     def _set_accent(self, hx: str) -> None:
@@ -761,14 +733,12 @@ class SettingsDialog(QDialog):
         except ValueError:
             return
         self._accent = hx.upper()
-        if self.theme_key() == "dark":                 # a chosen accent *is* the custom theme
-            self._theme_buttons["custom"].setChecked(True)
         self._sync_swatches()
         self._on_preview()
 
     @guarded
     def _pick_accent(self) -> None:
-        color = QColorDialog.getColor(QColor(self._accent), self, "Cor de destaque")
+        color = QColorDialog.getColor(QColor(self._accent), self, "Cor do app")
         if color.isValid():
             self._set_accent(to_hex((color.red(), color.green(), color.blue())))
 

@@ -1,4 +1,15 @@
-from ecoa.application.meeting import export_markdown, export_text
+from ecoa.application.meeting import export_markdown, export_srt, export_text
+
+
+def test_srt_export_times_cues_from_first_entry_without_overlap():
+    result = export_srt([(100.0, "Ana: Bom dia."), (101.0, " "), (102.0, "Bruno: " + "x" * 200)])
+    assert result == (
+        "1\n00:00:00,000 --> 00:00:01,500\nAna: Bom dia.\n\n"
+        "2\n00:00:02,000 --> 00:00:09,000\nBruno: " + "x" * 200 + "\n"
+    )
+    # A cue never runs past the next one.
+    assert "00:00:00,000 --> 00:00:01,000" in export_srt([(0.0, "y" * 60), (1.0, "z")])
+    assert export_srt([]) == ""
 
 
 def test_plain_text_export_keeps_confirmed_utterance_order_and_skips_blanks():

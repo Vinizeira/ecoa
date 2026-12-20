@@ -247,8 +247,16 @@ class HistoryCard(QFrame):
     def text(self) -> str:
         return self.body.text()
 
+    def _set_tone(self, tone: str) -> None:
+        """'' | 'live' | 'focused': the painted fill changes, so the child label colours follow (QSS)."""
+        self.setProperty("tone", tone)
+        for w in (self.time_label, self.body, self.btn_copy):
+            self._repolish(w)
+        self.update()
+
     def set_partial(self, text: str) -> None:
         self.final = False
+        self.setProperty("tone", "live")
         self.body.setProperty("partial", "true")
         self.body.setText(text)
         self.time_label.setText("● ao vivo")
@@ -260,6 +268,7 @@ class HistoryCard(QFrame):
     def set_final(self, text: str, ts: float | None, language: str | None,
                   uncertain: bool | None = None, diagnostics: str = "") -> None:
         self.final = True
+        self.setProperty("tone", "focused" if self._focused else "")
         self.ts = float(ts or 0.0)
         self.language = language
         self.body.setProperty("partial", "false")
@@ -325,6 +334,7 @@ class HistoryCard(QFrame):
         if obj is self.body and self.final:
             if event.type() == QEvent.Type.FocusIn:
                 self._focused = True
+                self._set_tone("focused")
                 self.btn_copy.show()
                 if self._correction_match is not None:
                     self.btn_undo.show()
@@ -333,6 +343,7 @@ class HistoryCard(QFrame):
                 self.copied.emit(self.body.selectedText())      # Ctrl+C on a selection counts too
             elif event.type() == QEvent.Type.FocusOut:
                 self._focused = False
+                self._set_tone("")
                 if self._hover < 0.05:
                     self.btn_copy.hide()
                 self.update()
@@ -416,20 +427,19 @@ class HistoryCard(QFrame):
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         rect.setTop(rect.top() + self.contentsMargins().top())
         glow = 1.0 - ease_in_out_sine(self._settle)          # 1 right after a final, -> 0
-        bg = th.rgba("input_bg")
-        hover_bg = th.rgba("hover_bg")
-        fill = mix(bg, hover_bg, self._hover)
-        fill = mix(fill, th.rgba("hover_bg"), self._hover * 0.8)             # clearly stronger on hover
+        # v3.1: no outline; depth is the darker 4 px "lip" under the fill.
+        fill, lip = th.rgba("input_bg"), th.rgba("lip")
+        fill = mix(fill, th.rgba("surface_alt" if th.is_dark else "surface"), self._hover * 0.6)
         fill = mix(fill, th.rgba("accent_soft"), max(glow * 0.8, 0.0))
-        border = mix(th.rgba("input_border"), th.rgba("accent_border"), max(self._hover * 0.85, glow))
         if self._focused:
-            border = mix(border, th.rgba("accent"), 0.7)
-        if not self.final:                                                   # the live card: cyan
-            fill = mix(fill, th.rgba("accent_soft"), 0.55)
-            border = th.rgba("accent_border")
-        p.setBrush(qcolor(fill))
-        p.setPen(qcolor(border))
+            fill, lip = th.rgba("accent"), th.rgba("accent_lip")
+        if not self.final:                                                   # the live card: yellow
+            fill, lip = th.rgba("live"), th.rgba("live_lip")
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor(lip))
         p.drawRoundedRect(rect, 12, 12)
+        p.setBrush(qcolor(fill))
+        p.drawRoundedRect(rect.adjusted(0, 0, 0, -4), 12, 12)
         p.end()
 
 
