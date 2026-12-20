@@ -2,7 +2,7 @@
 Settings dialog (side-navigation layout) and the NVIDIA acceleration installer.
 
 Sections (left navigation): Aparência · Modelos de voz · Microfone · Palavras · Limpeza ·
-Atalhos · Avançado (the middle four live in :mod:`ecoa.ui.settings_sections`).
+Atalhos · Avançado · Sobre & atualizações (the middle four live in :mod:`ecoa.ui.settings_sections`).
 
 Extending it (hook points for later tasks - speech-model catalogue, microphone picker,
 filler words / vocabulary, AI cleanup):
@@ -97,6 +97,7 @@ HOTKEY_FIELDS: list[tuple[str, str, str]] = [
     ("toggle_listen", "Começar / pausar a ouvir", "<ctrl>+<alt>+l"),
     ("push_to_talk", "Segurar para falar", "<ctrl>+<alt>+<space>"),
     ("toggle_mode", "Alternar modo (overlay ↔ digitação)", "<ctrl>+<alt>+m"),
+    ("read_aloud", "Ler o último trecho em voz alta", "<ctrl>+<alt>+r"),
 ]
 
 
@@ -218,6 +219,7 @@ class SettingsDialog(QDialog):
     previewChanged = pyqtSignal(object)
     saved = pyqtSignal(object)
     checkUpdatesRequested = pyqtSignal()
+    installVersionRequested = pyqtSignal(object)   # updater.UpdateInfo of a past release
     hotkeyRecording = pyqtSignal(bool)        # a shortcut field started / stopped recording
 
     WIDTH = 720
@@ -316,6 +318,8 @@ class SettingsDialog(QDialog):
         self.add_page("cleanup", "Limpeza", self.cleanup_page)
         self.add_page("shortcuts", "Atalhos", self._page_shortcuts(values))
         self.add_page("advanced", "Avançado", self._page_performance(values))
+        self.about_page = self._page_about(values)
+        self.add_page("about", "Sobre && atualizações", self.about_page)
         self.use_gpu.toggled.connect(self.models_page.set_use_gpu)
         for page in (self.models_page, self.mic_page, self.words_page, self.cleanup_page):
             self.add_values_provider(page.values)
@@ -517,6 +521,15 @@ class SettingsDialog(QDialog):
         self._validate()
         return w
 
+    def _page_about(self, values: dict[str, Any]) -> "QWidget":
+        from .about_page import AboutPage
+        page = AboutPage(values)
+        self.auto_update = page.auto_update
+        self.btn_check_updates = page.btn_check_updates
+        page.checkUpdatesRequested.connect(self.checkUpdatesRequested)
+        page.installVersionRequested.connect(self.installVersionRequested)
+        return page
+
     def _page_performance(self, values: dict[str, Any]) -> "QWidget":
         w, lay = self._page(spacing=14)
         lay.addWidget(_role(QLabel("AVANÇADO"), "heading"))
@@ -544,33 +557,8 @@ class SettingsDialog(QDialog):
                                 "Usa o acrílico do Windows atrás da janela. Pode causar falhas "
                                 "visuais em algumas placas; vale após reabrir o Ecoa."))
         self._build_gpu_section(lay)
-        self._build_updates_section(lay, values)
         lay.addStretch(1)
         return w
-
-    # ------------------------------------------------------------------ updates
-    def _build_updates_section(self, lay: "QVBoxLayout", values: dict[str, Any]) -> None:
-        from ecoa import __version__
-        sep = _role(QFrame(), "separator")
-        sep.setFixedHeight(1)
-        lay.addWidget(sep)
-        lay.addWidget(_role(QLabel("ATUALIZAÇÕES"), "heading"))
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Versão instalada"))
-        row.addStretch(1)
-        row.addWidget(_role(QLabel(__version__), "value"))
-        lay.addLayout(row)
-        self.auto_update = ToggleSwitch(bool(values.get("auto_update_check", True)))
-        self.auto_update.setAccessibleName("Verificar atualizações ao abrir")
-        lay.addLayout(self._row("Verificar atualizações ao abrir", self.auto_update,
-                                "Ao abrir, o Ecoa pergunta ao GitHub qual é a versão mais nova. "
-                                "Só a versão é consultada; nada sobre você ou o que você dita é "
-                                "enviado. Nada é baixado sem você pedir."))
-        self.btn_check_updates = QPushButton("Verificar atualizações")
-        self.btn_check_updates.setProperty("variant", "ghost")
-        self.btn_check_updates.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_check_updates.clicked.connect(lambda *_: self.checkUpdatesRequested.emit())
-        lay.addWidget(self.btn_check_updates, 0, Qt.AlignmentFlag.AlignLeft)
 
     # ------------------------------------------------------------------ NVIDIA
     def _build_gpu_section(self, lay: "QVBoxLayout") -> None:

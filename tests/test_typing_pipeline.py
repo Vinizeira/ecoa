@@ -268,8 +268,57 @@ def test_slow_partials_are_paced_but_finals_never_skipped() -> None:
     assert all(b - a >= 0.55 for a, b in zip(partials, partials[1:])), partials   # rests ~as long as it ran
 
 
+class _FakeSegmenter:
+    """Mid-utterance at release; flush() hands the final over a bit later, like the real thread."""
+    SPEECH, SILENCE = "speech", "silence"
+
+    def __init__(self, orch: Orchestrator, uid: int, keep_talking: bool = False) -> None:
+        self.orch, self.uid, self.state, self._utt_id = orch, uid, self.SPEECH, uid
+        self.keep_talking = keep_talking
+
+    def flush(self) -> None:
+        def finalize() -> None:
+            self.orch.segment_q.put(_seg(self.uid, True))   # final is queued before SILENCE
+            self.state = self.SILENCE
+            if self.keep_talking:                            # new speech right after release
+                self.state, self._utt_id = self.SPEECH, self.uid + 1
+        threading.Timer(0.1, finalize).start()
+
+
+def test_push_to_talk_release_right_after_speaking_types_the_final_once() -> None:
+    orch, field, overlay = _build(mode="overlay")
+    orch.transcriber = _FakeModel(SCRIPT)
+    orch.segmenter = _FakeSegmenter(orch, 1)
+    orch._ready.set()
+    threading.Thread(target=orch._inference_loop, daemon=True).start()
+    orch._on_ptt_press()                                     # forces typing mode
+    orch.segment_q.put(_seg(1, False))                       # a partial while speaking
+    time.sleep(0.15)
+    orch._on_ptt_release()                                   # user stops right after speaking
+    _drain(orch, field, 1, overlay)
+    assert overlay == [SCRIPT[1]]
+    assert field.text == SCRIPT[1]                           # typed exactly once
+    assert orch.mode == "overlay"                            # mode restored after the final
+
+
 if __name__ == "__main__":
     test_no_final_lost_while_model_is_loading()
     test_typed_text_equals_overlay_and_never_types_partials()
     test_overlay_mode_types_nothing()
     print("ok")
+
+
+def test_speech_after_ptt_release_does_not_hold_typing_mode() -> None:
+    orch, field, overlay = _build(mode="overlay")
+    orch.transcriber = _FakeModel(SCRIPT)
+    orch.segmenter = _FakeSegmenter(orch, 1, keep_talking=True)
+    orch._ready.set()
+    threading.Thread(target=orch._inference_loop, daemon=True).start()
+    orch._on_ptt_press()
+    orch._on_ptt_release()
+    _drain(orch, field, 1, overlay)
+    deadline = time.monotonic() + 3                          # well under the 10 s cap
+    while orch.mode != "overlay" and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert field.text == SCRIPT[1]
+    assert orch.mode == "overlay"                            # the next utterance is not typed

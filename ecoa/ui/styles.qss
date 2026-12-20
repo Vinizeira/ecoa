@@ -733,3 +733,18 @@ QLabel[role="caption"][tone="success"] {
 QPushButton[variant="ghost"][tone="danger"] {
     color: {{danger}};
 }
+
+/* ------------------------------------------------------------------ collapsible section header (About page) */
+QPushButton[role="section-header"],
+QPushButton[role="section-header"]:checked {
+    background: transparent;
+    border: none;
+    padding: 0px;
+    min-height: 0px;
+    text-align: left;
+}
+
+QPushButton[role="section-header"]:hover {
+    background: {{hover_bg}};
+    border-radius: {{r_md}};
+}
