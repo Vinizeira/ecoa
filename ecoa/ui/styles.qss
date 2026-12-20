@@ -357,7 +357,7 @@ QComboBox QAbstractItemView {
     border-radius: {{r_sm}};
     padding: {{sp_xxs}};
     selection-background-color: {{selection_bg}};
-    selection-color: {{text}};
+    selection-color: {{on_accent}};
     outline: 0;
 }
 
@@ -500,6 +500,7 @@ QSpinBox {
     border-radius: {{r_sm}};
     padding: {{sp_xxs}} {{sp_xs}};
     selection-background-color: {{selection_bg}};
+    selection-color: {{on_accent}};
 }
 
 QLineEdit:focus,
@@ -541,7 +542,7 @@ QLabel[role="body"] {
     font-size: {{fs_body_lg}};
     color: {{text}};
     selection-background-color: {{selection_bg}};
-    selection-color: {{text}};
+    selection-color: {{on_accent}};
 }
 
 QLabel[role="body"][partial="true"] {
@@ -709,6 +710,13 @@ QLabel[role="chip"][tone="es"] {
     color: {{on_role}};
     border: none;
     background: {{state_error}};
+}
+
+/* On the focused (accent) card a role-coloured chip could match the accent: invert it instead. */
+QFrame#HistoryCard[tone="focused"] QLabel[role="chip"] {
+    color: {{accent}};
+    background: {{on_accent}};
+    border: none;
 }
 
 QLineEdit {

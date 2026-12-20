@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .theme import ALT_ACCENT, DEFAULT_ACCENT, current_theme, hex_to_rgba, resource_path
+from .theme import ALT_ACCENT, DEFAULT_ACCENT, MOTION, current_theme, hex_to_rgba, resource_path
 from .ui_components import QT_AVAILABLE, guarded, qcolor, require_qt, subscribe_weak
 
 log = logging.getLogger(__name__)
@@ -204,6 +204,7 @@ class MascotView(QWidget):
         self._app_state = "ready"
         self._reaction = ""                   # one-shot pose shown over the base pose ("" = none)
         self._cool = False                     # GPU transcription: idle pose wears sunglasses
+        self._audio_level = 0.0
         self._renderers: dict[str, Any] = {}   # state -> QSvgRenderer | QPixmap | None
         self._cache: dict[tuple[str, int, float], "QPixmap"] = {}
         self.setFixedSize(self._size, self._size)
@@ -261,6 +262,8 @@ class MascotView(QWidget):
         """Feed the AppState key; handles the 60 s sleep timer."""
         was = self._app_state
         self._app_state = str(app_state).lower()
+        if self._app_state not in ("listening", "speaking"):
+            self._audio_level = 0.0
         if self._app_state in ("listening", "speaking"):      # never keep a happy flash over listening
             self._reaction = ""
             self._reaction_timer.stop()
@@ -408,6 +411,14 @@ class MascotView(QWidget):
         self._fade = float(v)
         self.update()
 
+    @guarded
+    def set_audio_level(self, level: float) -> None:
+        """Set the listening echo size (perceptual level, 0..1)."""
+        if self._app_state not in ("listening", "speaking"):
+            return
+        self._audio_level = max(0.0, min(1.0, float(level)))
+        self.update()
+
     def _animating(self) -> bool:
         return self.isVisible() and self.isEnabled()
 
@@ -464,6 +475,8 @@ class MascotView(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         full = QRectF(0, 0, self._size, self._size)
+        if self._app_state in ("ready", "listening", "speaking") and not self._standby:
+            self._paint_echo(p)
         if self._halo:
             self._paint_halo(p)
         p.translate(0, bob)
@@ -485,6 +498,23 @@ class MascotView(QWidget):
         else:
             self._draw_state(p, self._state, full, t)
         p.end()
+
+    def _paint_echo(self, p: "QPainter") -> None:
+        """Flat, quiet echolocation rings behind Eco; audio level gently opens them."""
+        th = current_theme()
+        cx, cy = self._size / 2.0, self._size * 0.52
+        active = self._app_state in ("listening", "speaking")
+        # MOTION['base'] is the smoothing reference used by the listening waveform;
+        # there is no idle timer or independent pulse, so reduced-motion stays still.
+        response = self._audio_level if active and MOTION["base"] > 0 else 0.0
+        for i, role in enumerate(("accent", "success", "accent")):
+            base = (0.22, 0.34, 0.46)[i]
+            radius = self._size * (base + response * (0.06 + i * 0.025))
+            rgba = th.rgba(role)
+            color = QColor(rgba[0], rgba[1], rgba[2], (34, 27, 20)[i])
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(color, max(1.0, self._size / 96.0)))
+            p.drawEllipse(QPointF(cx, cy), radius, radius)
 
     def _paint_halo(self, p: "QPainter") -> None:
         """Soft light disc behind the art: the navy body would otherwise vanish on dark glass."""
