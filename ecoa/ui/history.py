@@ -227,6 +227,11 @@ class HistoryCard(QFrame):
         self.body.installEventFilter(self)            # keyboard focus (selecting) also reveals "Copiar"
         self.body.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         lay.addWidget(self.body)
+        # A click on the card's own NoFocus/TabFocus buttons walks up to the first ClickFocus
+        # ancestor; stop it here (on the body) instead of the HistoryList, or the card unfocuses
+        # and hides "Copiar" mid-press.
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self.setFocusProxy(self.body)
 
         self._hover_anim = QVariantAnimation(self)
         self._hover_anim.setDuration(MOTION["fast"])

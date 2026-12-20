@@ -500,7 +500,7 @@ class MascotView(QWidget):
         p.end()
 
     def _paint_echo(self, p: "QPainter") -> None:
-        """Flat, quiet echolocation rings behind Eco; audio level gently opens them."""
+        """Bold split echo arcs behind Eco; audio level gently opens them."""
         th = current_theme()
         cx, cy = self._size / 2.0, self._size * 0.52
         active = self._app_state in ("listening", "speaking")
@@ -510,11 +510,16 @@ class MascotView(QWidget):
         for i, role in enumerate(("accent", "success", "accent")):
             base = (0.22, 0.34, 0.46)[i]
             radius = self._size * (base + response * (0.06 + i * 0.025))
-            rgba = th.rgba(role)
-            color = QColor(rgba[0], rgba[1], rgba[2], (34, 27, 20)[i])
+            key = role if th.is_dark or role == "success" else "accent_lip"
+            rgba = th.rgba(key)
+            color = QColor(rgba[0], rgba[1], rgba[2], 255)
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(color, max(1.0, self._size / 96.0)))
-            p.drawEllipse(QPointF(cx, cy), radius, radius)
+            pen = QPen(color, max(4.0, self._size * 0.052))
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            rect = QRectF(cx - radius, cy - radius, radius * 2, radius * 2)
+            p.drawArc(rect, 130 * 16, 100 * 16)
+            p.drawArc(rect, -50 * 16, 100 * 16)
 
     def _paint_halo(self, p: "QPainter") -> None:
         """Soft light disc behind the art: the navy body would otherwise vanish on dark glass."""
