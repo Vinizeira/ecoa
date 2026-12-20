@@ -104,6 +104,12 @@ QPushButton[role="chip"] {
     font-weight: 700;
 }
 
+/* clickable chip (mode badge): 32 px target */
+QPushButton[role="chip"] {
+    padding: 4px 10px;
+    min-height: 22px;
+}
+
 QPushButton[role="chip"]:hover {
     background: {{accent_hover}};
 }
@@ -139,14 +145,16 @@ QLabel[role="chip"][tone="danger"] {
 }
 
 /* ------------------------------------------------------------------ buttons */
+/* The 2 px transparent border reserves the focus ring, so focus never changes the box.
+   Pressing never changes the box either: ButtonMotion paints the face sinking into the lip. */
 QPushButton {
     background: {{input_bg}};
     color: {{text}};
-    border: none;
+    border: 2px solid transparent;
     border-bottom: 3px solid {{lip}};
     font-family: {{font_display}};
     border-radius: {{r_md}};
-    padding: {{sp_xs}} {{sp_md}};
+    padding: 6px 14px 8px 14px;
     min-height: 20px;
     font-weight: 600;
 }
@@ -156,27 +164,22 @@ QPushButton:hover {
 }
 
 QPushButton:pressed {
-    background: {{pressed_bg}};
-    border-bottom: 1px solid {{lip}};
-    margin-top: 2px;
+    background: {{pressed_fill}};
 }
 
-/* No outlines anywhere (v3.1) except this one: the keyboard focus ring. */
-QPushButton:focus {
-    border: 2px solid {{accent_text}};
-}
-
+/* Disabled: a flat slab (no depth = not pressable), same box. */
 QPushButton:disabled {
     color: {{text_disabled}};
-    border: none;
-    background: transparent;
+    background: {{input_bg}};
+    border: 2px solid transparent;
+    border-bottom: 3px solid {{input_bg}};
 }
 
 /* Primary actions are always green (own hue + luminance), never the selection accent. */
 QPushButton[variant="primary"] {
     background: {{primary}};
     color: {{on_primary}};
-    border: none;
+    border: 2px solid transparent;
     border-bottom: 4px solid {{primary_lip}};
 }
 
@@ -184,20 +187,14 @@ QPushButton[variant="primary"]:hover {
     background: {{primary_hover}};
 }
 
-QPushButton[variant="primary"]:focus {
-    border: 2px solid {{text}};
-    border-bottom: 4px solid {{primary_lip}};
-}
-
 QPushButton[variant="primary"]:pressed {
     background: {{primary_lip}};
-    border-bottom: 1px solid {{primary_lip}};
-    margin-top: 3px;
 }
 
 QPushButton[variant="primary"]:disabled {
     background: {{input_bg}};
     color: {{text_disabled}};
+    border-bottom: 4px solid {{input_bg}};
 }
 
 QPushButton[variant="ghost"] {
@@ -227,8 +224,9 @@ QPushButton[role="segment"] {
     background: transparent;
     color: {{text_secondary}};
     border: none;
+    border-bottom: 3px solid transparent;
     border-radius: {{r_sm}};
-    padding: 6px {{sp_sm}};
+    padding: 8px 12px;
     font-weight: 600;
 }
 
@@ -240,19 +238,18 @@ QPushButton[role="segment"]:hover {
 QPushButton[role="segment"]:checked {
     color: {{on_accent}};
     background: {{accent}};
-    border: none;
     border-bottom: 3px solid {{accent_lip}};
 }
 
 /* Accent swatches: the fill colour is data (each swatch's own colour), so it is the
    one place Python sets a tiny dynamic stylesheet; the frame/radius live here. */
 QPushButton[role="swatch"] {
-    min-width: 24px;
-    max-width: 24px;
-    min-height: 24px;
-    max-height: 24px;
+    min-width: 28px;
+    max-width: 28px;
+    min-height: 28px;
+    max-height: 28px;
     padding: 0px;
-    border-radius: 12px;
+    border-radius: 14px;
     border: 2px solid transparent;
 }
 
@@ -562,6 +559,7 @@ QPushButton[role="nav"] {
     background: transparent;
     color: {{text_secondary}};
     border: none;
+    border-bottom: 3px solid transparent;
     border-radius: {{r_md}};
     padding: 10px {{sp_md}};
     text-align: left;
@@ -576,17 +574,16 @@ QPushButton[role="nav"]:hover {
 QPushButton[role="nav"]:checked {
     background: {{accent}};
     color: {{on_accent}};
-    border: none;
     border-bottom: 3px solid {{accent_lip}};
 }
 
 QPushButton[role="hotkey"] {
     background: {{input_bg}};
     color: {{text}};
-    border: none;
+    border: 2px solid transparent;
     border-bottom: 3px solid {{lip}};
     border-radius: {{r_sm}};
-    padding: 6px {{sp_md}};
+    padding: 4px 14px 6px 14px;
     font-weight: 700;
 }
 
@@ -597,13 +594,11 @@ QPushButton[role="hotkey"]:hover {
 QPushButton[role="hotkey"][recording="true"] {
     background: {{accent}};
     color: {{on_accent}};
-    border: none;
     border-bottom: 3px solid {{accent_lip}};
 }
 
 QPushButton[role="hotkey"][invalid="true"] {
-    border: 1px solid {{danger}};
-    border-bottom: 3px solid {{danger}};
+    border-color: {{danger}};
 }
 
 QLabel[role="error"] {
@@ -643,12 +638,16 @@ QLabel[role="caption"][tone="warning"] {
 QPushButton[variant="neutral"] {
     background: {{input_bg}};
     color: {{text}};
-    border: none;
     border-bottom: 3px solid {{lip}};
 }
 
 QPushButton[variant="neutral"]:hover {
     background: {{hover_bg}};
+}
+
+QPushButton[variant="neutral"]:pressed,
+QPushButton[role="hotkey"]:pressed {
+    background: {{pressed_fill}};
 }
 
 QFrame[role="banner"] {
@@ -676,9 +675,10 @@ QPushButton[role="copy"] {
     background: transparent;
     color: {{accent_text}};
     border: none;
+    border-bottom: 3px solid transparent;     /* the focused card's lip, reserved: same box */
     border-radius: 10px;
-    padding: 1px 8px;
-    min-height: 18px;
+    padding: 4px 10px;
+    min-height: 21px;
     font-size: {{fs_caption}};
     font-weight: 600;
 }
@@ -820,4 +820,12 @@ QFrame#HistoryCard[tone="focused"] QPushButton[role="copy"] {
     background: {{primary}};
     color: {{on_primary}};
     border-bottom: 3px solid {{primary_lip}};
+}
+
+/* ------------------------------------------------------------------ keyboard focus ring (last: beats every role) */
+/* Colours the reserved 2 px sides only, so the lip stays; one colour for every button. */
+QPushButton:focus {
+    border-top-color: {{text}};
+    border-left-color: {{text}};
+    border-right-color: {{text}};
 }

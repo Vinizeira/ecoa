@@ -209,7 +209,7 @@ DARK: dict[str, RGBA] = {           # v3.2 "uva-noite": grape-black surfaces, no
     "glass_bottom": (19, 15, 30, 250),
     "glass_border": (48, 40, 68, 255),     # menus/tooltips only; panels and cards have no outline
     "glass_highlight": (48, 40, 68, 255),
-    "lip": (6, 4, 12, 255),                 # 3-5 px bottom edge that gives cards/keys their relief
+    "lip": (65, 60, 79, 255),               # 3-5 px bottom edge that gives cards/keys their relief; lighter than the card, as on Duolingo dark
     "text": (247, 245, 250, 255),
     "text_secondary": (180, 175, 192, 255),
     "text_muted": (143, 138, 156, 255),    # partial / provisional text
@@ -240,14 +240,14 @@ LIGHT: dict[str, RGBA] = {          # v3.2 "névoa": lilac-mist panel, white car
     "glass_bottom": (244, 240, 251, 252),
     "glass_border": (230, 226, 238, 255),
     "glass_highlight": (230, 226, 238, 255),
-    "lip": (220, 212, 238, 255),
+    "lip": (194, 187, 209, 255),
     "text": (18, 16, 22, 255),
     "text_secondary": (78, 72, 92, 255),
     "text_muted": (106, 100, 120, 255),
     "text_disabled": (170, 165, 182, 255),
     "success": (22, 128, 72, 255),         # broto, darkened for AA as text
     "warning": (168, 98, 0, 255),
-    "danger": (200, 52, 34, 255),
+    "danger": (168, 42, 27, 255),          # AA on the ghost hover/pressed fills too
     "idle": (106, 100, 120, 255),
     "input_bg": (255, 255, 255, 255),
     "input_border": (220, 212, 238, 255),
@@ -351,6 +351,11 @@ class Theme:
             base["primary"] = base["primary_hover"] = mix(ROLE_COLORS["primary"], black, 0.45)
             base["primary_lip"] = mix(ROLE_COLORS["primary_lip"], black, 0.45)
             base["on_primary"] = on_color(base["primary"])
+        if not self.is_dark:        # the lip is the light primary's only 3:1 edge, as for accent_lip
+            base["primary_lip"] = ensure_contrast(base["primary_lip"], surface, 3.0)
+        # Opaque pressed face: the lip press paints the button's own alpha as its silhouette.
+        pb = base["pressed_bg"]
+        base["pressed_fill"] = mix(base["input_bg"], (pb[0], pb[1], pb[2], 255), pb[3] / 255)
         # A yellow accent would merge the focused card into the yellow live card: live goes lilac.
         if contrast_ratio(accent, ROLE_COLORS["live"]) < 1.3:
             base["live"], base["live_lip"] = ROLE_COLORS["lang_pt"], mix(ROLE_COLORS["lang_pt"], black, 0.28)
