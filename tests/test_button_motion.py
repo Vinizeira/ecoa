@@ -292,6 +292,7 @@ def test_settings_nav_and_section_headers_are_keyboard_reachable(app, monkeypatc
         first_foot = names.index("Cancelar")
         assert first_foot > 0 and all(page.isAncestorOf(w) or w is page for w in stops[:first_foot])
         assert names[first_foot + 1] == "Salvar"                             # page, then footer
+        assert not any(isinstance(w, QtWidgets.QScrollArea) for w in stops)  # no ringless stop
 
         dlg.show_page("about")
         app.processEvents()
