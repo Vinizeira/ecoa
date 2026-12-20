@@ -45,6 +45,9 @@ _TOKEN_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
 
 DEFAULT_ACCENT = "#5B3FB8"   # uva: the brand purple (same as Eco's body)
 ALT_ACCENT = "#35D07F"       # broto: the brand green
+# Every swatch in Settings plus the extremes a free picker allows: the self-test runs them all.
+TEST_ACCENTS = ("#5B3FB8", "#35D07F", "#FF6A55", "#FFC229", "#3AA8FF", "#FF5DB1",
+                "#000000", "#FFFFFF", "#808080", "#FDE68A", "#1E3A8A")
 
 def chevron_url(color_hex: str) -> str:
     """``url(...)`` of a chevron-down SVG in ``color_hex`` for QSS ``image:`` (combo arrows).
@@ -156,8 +159,38 @@ def ensure_contrast(fg: RGBA, bg: RGBA, target: float = 4.5) -> RGBA:
 
 def on_color(bg: RGBA) -> RGBA:
     """Black-ish or white text, whichever contrasts more with ``bg`` (for filled buttons)."""
-    dark, light = (4, 20, 26, 255), (255, 255, 255, 255)
+    dark, light = (14, 11, 20, 255), (255, 255, 255, 255)   # INK
     return dark if contrast_ratio(dark, bg) >= contrast_ratio(light, bg) else light
+
+
+LABEL_TARGET = 7.0    # text on an accent fill: AAA, the app is used by people with low vision
+
+
+def accent_fill(c: RGBA, surface: RGBA, dark: bool) -> RGBA:
+    """The user's colour as a fill for this theme, keeping its hue.
+
+    1. The label on it (black-ish or white) must reach 7:1: move the fill away from the label.
+    2. Dark theme: a fill that blends into the panel (< 3:1, e.g. black or the deep purple) turns
+       light with a dark label, as Material 3 does for dark primaries.
+    3. Light theme: a fill that is the panel's own colour (white, < 1.3:1) turns dark. Pale but
+       visible fills (yellow, green) stay vivid: their darkened lip gives the 3:1 edge.
+    """
+    white, black = (255, 255, 255, 255), (0, 0, 0, 255)
+
+    def lift(f: RGBA, label: RGBA, toward: RGBA) -> RGBA:
+        for i in range(41):
+            cand = mix(f, toward, i / 40)
+            if contrast_ratio(label, cand) >= LABEL_TARGET:
+                return cand
+        return toward
+
+    c = with_alpha(c, 255)
+    if dark and contrast_ratio(c, surface) < 3.0:
+        return lift(c, INK, white)
+    if not dark and contrast_ratio(c, surface) < 1.3:
+        return lift(c, white, black)
+    label = on_color(c)
+    return c if contrast_ratio(label, c) >= LABEL_TARGET else lift(c, label, black if label[0] > 128 else white)
 
 
 def qss_color(c: RGBA) -> str:
@@ -168,15 +201,15 @@ def qss_color(c: RGBA) -> str:
 # --------------------------------------------------------------------------- palettes
 # Base palettes. ``surface`` is the effective (opaque-equivalent) glass colour used
 # for contrast maths; glass_top / glass_bottom are the translucent paint colours.
-DARK: dict[str, RGBA] = {           # v3.1 "grafite": black/graphite surfaces, no borders
-    "bg": (0, 0, 0, 255),
-    "surface": (14, 13, 18, 255),          # panel #0E0D12
-    "surface_alt": (28, 26, 34, 255),      # card #1C1A22
-    "glass_top": (14, 13, 18, 250),        # top == bottom: panels paint flat
-    "glass_bottom": (14, 13, 18, 250),
-    "glass_border": (38, 36, 46, 255),     # menus/tooltips only; panels and cards have no outline
-    "glass_highlight": (38, 36, 46, 255),
-    "lip": (0, 0, 0, 255),                 # 3-5 px bottom edge that gives cards/keys their relief
+DARK: dict[str, RGBA] = {           # v3.2 "uva-noite": grape-black surfaces, no borders
+    "bg": (8, 6, 14, 255),
+    "surface": (19, 15, 30, 255),          # panel #130F1E
+    "surface_alt": (34, 28, 50, 255),      # card #221C32
+    "glass_top": (19, 15, 30, 250),        # top == bottom: panels paint flat
+    "glass_bottom": (19, 15, 30, 250),
+    "glass_border": (48, 40, 68, 255),     # menus/tooltips only; panels and cards have no outline
+    "glass_highlight": (48, 40, 68, 255),
+    "lip": (6, 4, 12, 255),                 # 3-5 px bottom edge that gives cards/keys their relief
     "text": (247, 245, 250, 255),
     "text_secondary": (180, 175, 192, 255),
     "text_muted": (143, 138, 156, 255),    # partial / provisional text
@@ -185,29 +218,29 @@ DARK: dict[str, RGBA] = {           # v3.1 "grafite": black/graphite surfaces, n
     "warning": (255, 194, 41, 255),        # sol: processing
     "danger": (255, 106, 85, 255),         # coral: error
     "idle": (143, 138, 156, 255),
-    "input_bg": (28, 26, 34, 255),
-    "input_border": (38, 36, 46, 255),     # slider/switch track, never an outline
+    "input_bg": (34, 28, 50, 255),
+    "input_border": (48, 40, 68, 255),     # slider/switch track, never an outline
     "hover_bg": (255, 255, 255, 16),
     "pressed_bg": (0, 0, 0, 40),
     "scrollbar": (255, 255, 255, 46),
     "scrollbar_hover": (255, 255, 255, 90),
-    "tooltip_bg": (28, 26, 34, 250),
-    "menu_bg": (28, 26, 34, 250),
+    "tooltip_bg": (34, 28, 50, 250),
+    "menu_bg": (34, 28, 50, 250),
     "shadow": (0, 0, 0, 120),
     "key_bg": (247, 245, 250, 255),        # keycaps invert: light keys on the dark theme
     "key_text": (14, 11, 20, 255),
     "key_lip": (169, 163, 184, 255),
 }
 
-LIGHT: dict[str, RGBA] = {          # v3.1 "névoa": off-white panel, white cards
-    "bg": (230, 226, 238, 255),
-    "surface": (246, 244, 249, 255),       # panel #F6F4F9
+LIGHT: dict[str, RGBA] = {          # v3.2 "névoa": lilac-mist panel, white cards
+    "bg": (230, 224, 242, 255),
+    "surface": (244, 240, 251, 255),       # panel #F4F0FB
     "surface_alt": (255, 255, 255, 255),   # card #FFFFFF
-    "glass_top": (246, 244, 249, 252),
-    "glass_bottom": (246, 244, 249, 252),
+    "glass_top": (244, 240, 251, 252),
+    "glass_bottom": (244, 240, 251, 252),
     "glass_border": (230, 226, 238, 255),
     "glass_highlight": (230, 226, 238, 255),
-    "lip": (222, 218, 230, 255),
+    "lip": (220, 212, 238, 255),
     "text": (18, 16, 22, 255),
     "text_secondary": (78, 72, 92, 255),
     "text_muted": (106, 100, 120, 255),
@@ -217,7 +250,7 @@ LIGHT: dict[str, RGBA] = {          # v3.1 "névoa": off-white panel, white card
     "danger": (200, 52, 34, 255),
     "idle": (106, 100, 120, 255),
     "input_bg": (255, 255, 255, 255),
-    "input_border": (222, 218, 230, 255),
+    "input_border": (220, 212, 238, 255),
     "hover_bg": (91, 63, 184, 14),
     "pressed_bg": (91, 63, 184, 26),
     "scrollbar": (18, 16, 22, 50),
@@ -290,6 +323,7 @@ class Theme:
             c = base[key]
             base[key] = with_alpha(c, int(c[3] * (0.35 + 0.65 * self.opacity)))
 
+        accent = accent_fill(accent, surface, self.is_dark)
         base["accent"] = accent
         base["accent_hover"] = mix(accent, white if self.is_dark else black, 0.14)
         base["accent_pressed"] = mix(accent, black, 0.18)
@@ -300,10 +334,13 @@ class Theme:
         # Checked on both the panel and the card: links ("Copiar") sit on cards.
         base["accent_text"] = ensure_contrast(ensure_contrast(accent, surface, 4.5), base["input_bg"], 4.5)
         base["on_accent"] = on_color(accent)
-        base["selection_bg"] = with_alpha(accent, 90)
+        base["selection_bg"] = accent                          # opaque, text on it is on_accent
         # v3 is flat: accent_2 is the accent itself, so every former accent gradient paints solid.
         base["accent_2"] = accent
-        base["accent_lip"] = mix(accent, black, 0.28)          # bottom edge of chunky accent buttons
+        # Bottom edge of chunky accent fills. On the light theme it is what separates a pale fill
+        # (yellow, green) from the panel, so it carries the 3:1 (WCAG 1.4.11 lets the edge do it).
+        base["accent_lip"] = mix(accent, black, 0.28) if self.is_dark else ensure_contrast(
+            mix(accent, black, 0.28), surface, 3.0)
         base["tooltip_text"] = (241, 245, 249, 255)
         base.update(ROLE_COLORS)
         base["on_role"] = INK
@@ -314,6 +351,9 @@ class Theme:
             base["primary"] = base["primary_hover"] = mix(ROLE_COLORS["primary"], black, 0.45)
             base["primary_lip"] = mix(ROLE_COLORS["primary_lip"], black, 0.45)
             base["on_primary"] = on_color(base["primary"])
+        # A yellow accent would merge the focused card into the yellow live card: live goes lilac.
+        if contrast_ratio(accent, ROLE_COLORS["live"]) < 1.3:
+            base["live"], base["live_lip"] = ROLE_COLORS["lang_pt"], mix(ROLE_COLORS["lang_pt"], black, 0.28)
         return base
 
     # ------------------------------------------------------------------ accessors
@@ -430,7 +470,8 @@ def _self_test() -> int:
     declared = set(unreplaced_tokens(template))
     print(f"styles.qss: {len(template.splitlines())} lines, {len(declared)} distinct tokens")
     variants = [Theme("dark"), Theme("dark", ALT_ACCENT), Theme("light"), Theme("light", ALT_ACCENT),
-                Theme("custom", "#F59E0B", 0.5), Theme("custom", "#FDE68A", 1.0)]
+                Theme("custom", "#F59E0B", 0.5), Theme("custom", "#FDE68A", 1.0),
+                *(Theme(n, a) for n in ("dark", "light") for a in TEST_ACCENTS)]
     for th in variants:
         css = render_qss(template, th.tokens())
         left = unreplaced_tokens(css)
@@ -448,7 +489,13 @@ def _self_test() -> int:
             "key_text": contrast_ratio(th.rgba("key_text"), th.rgba("key_bg")),
             "on_primary": contrast_ratio(th.rgba("on_primary"), th.rgba("primary")),
         }
+        edge = th.rgba("accent") if th.is_dark else th.rgba("accent_lip")
+        assert contrast_ratio(edge, th.rgba("surface")) >= 3.0, f"{th.name}/{th.accent_hex}: accent edge"
+        assert checks["on_accent"] >= LABEL_TARGET, f"{th.name}/{th.accent_hex}: label on accent"
         checks.update({f"on_{k}": contrast_ratio(th.rgba("on_role"), th.rgba(k)) for k in ON_ROLE_PAIRS})
+        for role in ("primary", "live"):   # the accent never paints the same as a role colour
+            assert contrast_ratio(th.rgba("accent"), th.rgba(role)) >= 1.3 or th.rgba(role) != ROLE_COLORS[role], \
+                f"{th.name}/{th.accent_hex}: accent merges with {role}"
         for k, v in checks.items():
             assert v >= 4.5, f"{th.name}/{th.accent_hex}: {k} contrast {v:.2f} < 4.5"
         print(f"  {th.name:<6} {th.accent_hex:<8} op={th.opacity:.2f}  OK  "
