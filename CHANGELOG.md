@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 - 2026-12-20
+
+### Added
+- **Springy buttons:** pressing a button sinks its lip with a spring, ghost buttons squash slightly; no hover lift, no motion from the keyboard, and reduced-motion settings are honoured.
+
+### Changed
+- **Bold echo arcs:** Eco's echo rings become three thick arcs on each side in the app colour and green.
+- **Consistent button states:** every state keeps the same box, disabled buttons are flat, and dark and light themes get readable lips (light primary 3:1, light danger AA).
+- **Keyboard focus:** every button shows a focus ring when reached by keyboard only; Settings navigation and About headers can be reached with Tab.
+- **Bigger targets:** buttons are at least 32 px tall.
+- **Clearer labels:** PT-BR button labels reworded.
+
+### Fixed
+- **History copy:** the "Copiar" button on a history card no longer disappears when pressed.
+- **GPU hint:** its buttons stack instead of overflowing.
+- **Settings scroll:** the scroll area is no longer an invisible Tab stop.
+
 ## 0.2.2 - 2026-12-20
 
 ### Added
