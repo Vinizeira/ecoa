@@ -45,6 +45,7 @@ class TranscriptEvent:
     rtf: float = 0.0               # real-time factor = inference_s / audio_s
     audio_s: float = 0.0
     time_to_text_ms: float = 0.0   # segment.emitted_at -> event ready (end-to-end, set by main)
+    uncertain: bool = False       # decoder signals low confidence; prompt user review
     created_at: float = field(default_factory=time.time)        # wall clock, for history
     source: str = "mic"
     speaker: str = "Você"

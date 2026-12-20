@@ -140,17 +140,37 @@ def _role(widget: "QWidget", role: str, **props: str) -> "QWidget":
     return widget
 
 
+def _replace_span(text: str, source: str, start: int, end: int, replacement: str) -> str | None:
+    """Replace a transcript span only when its exact source occurs once."""
+    source = str(source or "")
+    start, end = int(start), int(end)
+    if not source or text.count(source) != 1 or not 0 <= start <= end <= len(source):
+        return None
+    offset = text.index(source)
+    return text[:offset + start] + str(replacement) + text[offset + end:]
+
+
+def _speaker_text(prefix: str, text: str) -> str:
+    text = str(text or "")
+    return text if not prefix or text.startswith(prefix) else prefix + text
+
+
 class HistoryCard(QFrame):
     """One utterance: header (time · language · copy) + selectable text."""
 
     copied = pyqtSignal(str)
+    correctionUndoRequested = pyqtSignal(object)
 
     def __init__(self, uid: int, parent: "QWidget | None" = None) -> None:
         require_qt()
         super().__init__(parent)
         self.uid = uid
         self.ts = 0.0                    # created_at of the stored entry (history key)
+        self.language: str | None = None
         self.final = False
+        self._correction_match: Any = None
+        self._correction_before: str | None = None
+        self._correction_prefix = ""
         self._hover = 0.0
         self._settle = 1.0               # 1 = at rest; animates 0 -> 1 after a final lands
         self._enter_anim: QVariantAnimation | None = None
@@ -167,6 +187,9 @@ class HistoryCard(QFrame):
         self.time_label = _role(QLabel(""), "muted")
         self.lang_chip = _role(QLabel(""), "chip", tone="neutral", size="small")
         self.lang_chip.hide()
+        self.review_chip = _role(QLabel("Revisar"), "chip", tone="warning", size="small")
+        self.review_chip.setToolTip("A transcrição pode estar incerta; confira o áudio antes de usar.")
+        self.review_chip.hide()
         self.btn_copy = _role(QPushButton("Copiar"), "copy")
         self.btn_copy.setToolTip("Copiar este trecho")
         self.btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -177,11 +200,23 @@ class HistoryCard(QFrame):
         self.btn_copy.setSizePolicy(sp)
         self.btn_copy.hide()
         self.btn_copy.clicked.connect(lambda *_: self.copy_text())
+        self.btn_undo = _role(QPushButton("Desfazer"), "copy")
+        self.btn_undo.setToolTip("Desfazer esta correção")
+        self.btn_undo.setAccessibleName("Desfazer correção de transcrição")
+        self.btn_undo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_undo.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        undo_policy = self.btn_undo.sizePolicy()
+        undo_policy.setRetainSizeWhenHidden(True)
+        self.btn_undo.setSizePolicy(undo_policy)
+        self.btn_undo.hide()
+        self.btn_undo.clicked.connect(lambda *_: self.correctionUndoRequested.emit(self._correction_match))
         self._refresh_icons()
         head.addWidget(self.time_label)
         head.addWidget(self.lang_chip)
+        head.addWidget(self.review_chip)
         head.addStretch(1)
         head.addWidget(self.btn_copy)
+        head.addWidget(self.btn_undo)
         lay.addLayout(head)
 
         self.body = _role(QLabel(""), "body")
@@ -212,8 +247,16 @@ class HistoryCard(QFrame):
     def text(self) -> str:
         return self.body.text()
 
+    def _set_tone(self, tone: str) -> None:
+        """'' | 'live' | 'focused': the painted fill changes, so the child label colours follow (QSS)."""
+        self.setProperty("tone", tone)
+        for w in (self.time_label, self.body, self.btn_copy):
+            self._repolish(w)
+        self.update()
+
     def set_partial(self, text: str) -> None:
         self.final = False
+        self.setProperty("tone", "live")
         self.body.setProperty("partial", "true")
         self.body.setText(text)
         self.time_label.setText("● ao vivo")
@@ -222,11 +265,18 @@ class HistoryCard(QFrame):
         self.lang_chip.hide()
         self._repolish(self.body)
 
-    def set_final(self, text: str, ts: float | None, language: str | None) -> None:
+    def set_final(self, text: str, ts: float | None, language: str | None,
+                  uncertain: bool | None = None, diagnostics: str = "") -> None:
         self.final = True
+        self.setProperty("tone", "focused" if self._focused else "")
         self.ts = float(ts or 0.0)
+        self.language = language
         self.body.setProperty("partial", "false")
         self.body.setText(text)
+        if diagnostics:
+            self.body.setToolTip(diagnostics)
+        if uncertain is not None:
+            self.review_chip.setVisible(bool(uncertain))
         self.time_label.setProperty("live", "false")
         self.time_label.setText(time.strftime("%H:%M", time.localtime(ts or time.time())))
         self._repolish(self.time_label)
@@ -239,6 +289,19 @@ class HistoryCard(QFrame):
         else:
             self.lang_chip.hide()
         self._repolish(self.body)
+
+    def set_correction_undo(self, match: Any, original_text: str, prefix: str = "") -> None:
+        self._correction_match = match
+        self._correction_before = original_text
+        self._correction_prefix = prefix
+        if self._hover > 0.05 or self._focused:
+            self.btn_undo.show()
+
+    def clear_correction_undo(self) -> None:
+        self._correction_match = None
+        self._correction_before = None
+        self._correction_prefix = ""
+        self.btn_undo.hide()
 
     @staticmethod
     def _repolish(w: "QWidget") -> None:
@@ -271,12 +334,16 @@ class HistoryCard(QFrame):
         if obj is self.body and self.final:
             if event.type() == QEvent.Type.FocusIn:
                 self._focused = True
+                self._set_tone("focused")
                 self.btn_copy.show()
+                if self._correction_match is not None:
+                    self.btn_undo.show()
             elif (event.type() == QEvent.Type.KeyPress and event.matches(QKeySequence.StandardKey.Copy)
                   and self.body.hasSelectedText()):
                 self.copied.emit(self.body.selectedText())      # Ctrl+C on a selection counts too
             elif event.type() == QEvent.Type.FocusOut:
                 self._focused = False
+                self._set_tone("")
                 if self._hover < 0.05:
                     self.btn_copy.hide()
                 self.update()
@@ -337,6 +404,8 @@ class HistoryCard(QFrame):
         self._hover_anim.start()
         if self.final:
             self.btn_copy.show()
+            if self._correction_match is not None:
+                self.btn_undo.show()
         super().enterEvent(event)
 
     @guarded
@@ -347,6 +416,7 @@ class HistoryCard(QFrame):
         self._hover_anim.start()
         if not self._focused:
             self.btn_copy.hide()
+            self.btn_undo.hide()
         super().leaveEvent(event)
 
     @guarded
@@ -357,20 +427,19 @@ class HistoryCard(QFrame):
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         rect.setTop(rect.top() + self.contentsMargins().top())
         glow = 1.0 - ease_in_out_sine(self._settle)          # 1 right after a final, -> 0
-        bg = th.rgba("input_bg")
-        hover_bg = th.rgba("hover_bg")
-        fill = mix(bg, hover_bg, self._hover)
-        fill = mix(fill, th.rgba("hover_bg"), self._hover * 0.8)             # clearly stronger on hover
+        # v3.1: no outline; depth is the darker 4 px "lip" under the fill.
+        fill, lip = th.rgba("input_bg"), th.rgba("lip")
+        fill = mix(fill, th.rgba("surface_alt" if th.is_dark else "surface"), self._hover * 0.6)
         fill = mix(fill, th.rgba("accent_soft"), max(glow * 0.8, 0.0))
-        border = mix(th.rgba("input_border"), th.rgba("accent_border"), max(self._hover * 0.85, glow))
         if self._focused:
-            border = mix(border, th.rgba("accent"), 0.7)
-        if not self.final:                                                   # the live card: cyan
-            fill = mix(fill, th.rgba("accent_soft"), 0.55)
-            border = th.rgba("accent_border")
-        p.setBrush(qcolor(fill))
-        p.setPen(qcolor(border))
+            fill, lip = th.rgba("accent"), th.rgba("accent_lip")
+        if not self.final:                                                   # the live card: yellow
+            fill, lip = th.rgba("live"), th.rgba("live_lip")
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcolor(lip))
         p.drawRoundedRect(rect, 12, 12)
+        p.setBrush(qcolor(fill))
+        p.drawRoundedRect(rect.adjusted(0, 0, 0, -4), 12, 12)
         p.end()
 
 
@@ -378,6 +447,7 @@ class HistoryCard(QFrame):
 class HistoryList(SmoothScrollArea):
     """Stack of :class:`HistoryCard` with a live partial card at the bottom."""
 
+    correctionUndoRequested = pyqtSignal(object)
     contentChanged = pyqtSignal(bool)        # True when there is anything to show
     copied = pyqtSignal(str)
     keepRequested = pyqtSignal(float)        # created_at of a copied entry: exempt from auto-delete
@@ -398,6 +468,7 @@ class HistoryList(SmoothScrollArea):
         self._query = ""
         self._partial: HistoryCard | None = None
         self._finals: list[str] = []
+        self._correction_pending: dict[int, tuple[Any, str]] = {}
         self.retain_until_clear = False
 
     # ------------------------------------------------------------------ API
@@ -408,6 +479,10 @@ class HistoryList(SmoothScrollArea):
     @property
     def finals(self) -> list[str]:
         return list(self._finals)
+
+    @property
+    def export_entries(self) -> list[tuple[float, str]]:
+        return [(card.ts, card.text) for card in self._cards if card.final and card.text.strip()]
 
     def has_content(self) -> bool:
         return bool(self._cards) or self._partial is not None
@@ -422,6 +497,7 @@ class HistoryList(SmoothScrollArea):
         card = HistoryCard(uid, self.widget())
         card.copied.connect(self.copied.emit)
         card.copied.connect(lambda _t, c=card: c.ts and self.keepRequested.emit(c.ts))
+        card.correctionUndoRequested.connect(self.correctionUndoRequested.emit)
         self._col.insertWidget(self._col.count() - 1, card)       # before the trailing stretch
         card.play_enter()
         return card
@@ -441,7 +517,13 @@ class HistoryList(SmoothScrollArea):
 
     @guarded
     def commit_final(self, uid: int, text: str, language: str | None = None,
-                     ts: float | None = None) -> None:
+                     ts: float | None = None, uncertain: bool = False,
+                     diagnostics: str = "") -> None:
+        pending = self._correction_pending.pop(int(uid), None)
+        if pending is not None:
+            match, prefix = pending
+            residual = getattr(match, "current_residual_text", "") or ""
+            text = prefix + residual if residual.strip() else ""
         text = (text or "").strip()
         had = self.has_content()
         card = self._partial if (self._partial is not None and self._partial.uid == uid) else None
@@ -456,7 +538,7 @@ class HistoryList(SmoothScrollArea):
             card = self._new_card(uid)
         else:
             self._partial = None
-        card.set_final(text, ts, language)
+        card.set_final(text, ts, language, uncertain, diagnostics)
         card.play_settle()
         self._cards.append(card)
         self._finals.append(text)
@@ -473,17 +555,74 @@ class HistoryList(SmoothScrollArea):
             self.contentChanged.emit(True)
 
     @guarded
+    def apply_correction(self, match: Any) -> bool:
+        card = self._find_final(match.previous_utterance_id, match.previous_created_at)
+        if card is None:
+            return False
+        changed = _replace_span(card.text, match.previous_text, match.previous_span_start,
+                                match.previous_span_end, match.corrected_text)
+        if changed is None:
+            return False
+        index = self._cards.index(card)
+        original = card.text
+        prefix = card.text[:card.text.index(match.previous_text)]
+        speaker_tag = f"{match.speaker}: "
+        if not prefix and str(match.previous_text).startswith(speaker_tag):
+            prefix = speaker_tag
+        card.set_final(changed, card.ts, card.language)
+        card.set_correction_undo(match, original, prefix)
+        self._finals[index] = changed
+        current = self._find_final(match.current_utterance_id, match.current_created_at)
+        residual = _speaker_text(prefix, match.current_residual_text).strip() if match.current_residual_text.strip() else ""
+        if current is None:
+            self._correction_pending[int(match.current_utterance_id)] = (match, prefix)
+        elif residual:
+            i = self._cards.index(current)
+            current.set_final(residual, current.ts, current.language)
+            self._finals[i] = residual
+        else:
+            self._remove_final(current)
+        return True
+
+    @guarded
+    def undo_correction(self, match: Any) -> None:
+        self._correction_pending.pop(int(match.current_utterance_id), None)
+        target = self._find_final(match.previous_utterance_id, match.previous_created_at)
+        prefix = ""
+        if target is not None:
+            index = self._cards.index(target)
+            prefix = target._correction_prefix
+            original = target._correction_before or match.previous_text
+            target.set_final(original, target.ts, target.language)
+            target.clear_correction_undo()
+            self._finals[index] = original
+        current = self._find_final(match.current_utterance_id, match.current_created_at)
+        text = _speaker_text(prefix, match.current_text).strip()
+        if current is None and text:
+            self.commit_final(match.current_utterance_id, text, ts=match.current_created_at)
+        elif current is not None:
+            index = self._cards.index(current)
+            current.set_final(text, current.ts, current.language)
+            self._finals[index] = text
+
+    def _find_final(self, uid: int, ts: float) -> HistoryCard | None:
+        return next((c for c in self._cards if c.uid == int(uid) and c.ts == float(ts)), None)
+
+    def _remove_final(self, card: HistoryCard) -> None:
+        index = self._cards.index(card)
+        self._cards.pop(index)
+        self._finals.pop(index)
+        self._col.removeWidget(card)
+        card.hide()
+        card.deleteLater()
+
+    @guarded
     def remove_entries(self, stamps: Any) -> None:
         """Drop the final cards whose `ts` is in `stamps` (entries purged from the history)."""
         stamps = set(stamps)
         gone = [c for c in self._cards if c.ts in stamps]
         for c in gone:
-            i = self._cards.index(c)
-            self._cards.pop(i)
-            self._finals.pop(i)
-            self._col.removeWidget(c)
-            c.hide()
-            c.deleteLater()
+            self._remove_final(c)
         if gone and not self.has_content():
             self.contentChanged.emit(False)
 

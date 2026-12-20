@@ -3,8 +3,8 @@ Speech-to-text inference for Ecoa, built on faster-whisper (CTranslate2).
 
 Responsibilities:
 
-* resolve the compute device ("auto" -> CUDA when CTranslate2 sees a GPU,
-  otherwise CPU int8) and fall back to CPU int8 when CUDA fails. On Windows
+* resolve the compute device ("auto" -> CUDA float16 when CTranslate2 sees a GPU, int8_float16
+  on GPUs under 5 GB, otherwise CPU int8) and fall back to CPU int8 when CUDA fails. On Windows
   the usual failure is missing cuDNN / cuBLAS DLLs, which CTranslate2 often
   only reports at the *first inference*, not at model construction, so the
   fallback is applied both in :meth:`Transcriber.load` and around inference;
@@ -124,6 +124,18 @@ def cuda_runtime_loadable() -> bool:
         return False
 
 
+def _cuda_vram_mib() -> int | None:
+    """Total memory of the first NVIDIA GPU in MiB (via the driver's nvidia-smi), None if unknown."""
+    try:
+        import subprocess
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=5,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return int(out.stdout.split()[0]) if out.returncode == 0 else None
+    except Exception:  # no driver tool, timeout, unexpected output
+        return None
+
+
 try:  # heavy optional dependency: keep the module importable without it
     from faster_whisper import WhisperModel  # type: ignore[import-not-found]
 except Exception as _exc:  # ImportError, or a broken native install (OSError)
@@ -177,6 +189,14 @@ PHANTOM_PREFIXES: tuple[str, ...] = (
 _MUSIC_OR_SYMBOLS_RE = re.compile(r"^[\W_♪♫]*$", re.UNICODE)
 _PHANTOM_NORM_RE = re.compile(r"[^\w\s]", re.UNICODE)
 
+#: Final-pass beam when ModelConfig.final_beam_size is 0 (auto). On CPU (small, int8) beam 2
+#: kept the beam-5 WER (EN 1.8%, PT 1.4%) with a faster final; greedy lost 1.3 points on PT.
+CPU_FINAL_BEAM = 2
+CUDA_FINAL_BEAM = 5
+
+#: GPUs with less memory than this (4 GB cards and smaller) get int8_float16 instead of float16.
+LOW_VRAM_MIB = 5_000
+
 #: Compute types valid on each device (subset we choose from).
 _CUDA_COMPUTE = ("float16", "int8_float16", "int8", "float32", "bfloat16", "int8_bfloat16")
 _CPU_COMPUTE = ("int8", "int8_float32", "float32", "int16")
@@ -198,6 +218,31 @@ def choose_language(probs: list[tuple[str, float]] | None, allowed: list[str] | 
     if previous in scores:
         scores[previous] *= sticky
     return max(scores.items(), key=lambda kv: kv[1])[0]
+
+
+def _reuse_encoder_output(model: Any) -> Any:
+    """Make ``model.encode`` return its last output again for the same 30 s window.
+
+    With ``language=None`` faster-whisper encodes the window once in ``detect_language`` and
+    again in the decode loop, and a re-decode with the chosen language (``transcribe``) encodes
+    it a third time. The encoder is most of the cost on CPU, so this turns 2-3 passes into 1.
+    The detection input carries one extra real frame where the decode input has zero padding
+    (end of the audio), hence the one-frame tolerance; any other difference re-encodes.
+    """
+    encode = model.encode
+    last: list[Any] = [None, None]
+
+    def cached(features: np.ndarray) -> Any:
+        prev, out = last
+        if (prev is not None and prev.shape == features.shape
+                and int((prev != features).any(axis=-2).sum()) <= 1):
+            return out
+        out = encode(features)
+        last[:] = [features, out]
+        return out
+
+    model.encode = cached
+    return model
 
 
 def _normalize_phrase(text: str) -> str:
@@ -259,6 +304,13 @@ class Transcriber:
     @property
     def device(self) -> str | None:
         return self._device
+
+    @property
+    def final_beam_size(self) -> int:
+        """Configured final beam, or the device default when it is 0 (auto)."""
+        if int(self.cfg.final_beam_size or 0) > 0:
+            return int(self.cfg.final_beam_size)
+        return CUDA_FINAL_BEAM if self._device == "cuda" else CPU_FINAL_BEAM
 
     @property
     def compute_type(self) -> str | None:
@@ -360,7 +412,12 @@ class Transcriber:
                 supported = set(ctranslate2.get_supported_compute_types("cuda"))
             except Exception:
                 supported = set()
-        for ct in ("float16", "int8_float16"):
+        # int8_float16 needs ~45% less VRAM than float16 (large-v3-turbo 1.0 vs 1.8 GB on an
+        # RTX 4060) at the same accuracy, so a 2-4 GB card does not run out of memory and drop
+        # to the much slower CPU path.
+        vram = _cuda_vram_mib()
+        low_vram = vram is not None and vram < LOW_VRAM_MIB
+        for ct in (("int8_float16", "float16") if low_vram else ("float16", "int8_float16")):
             if not supported or ct in supported:
                 return ct
         return "int8"
@@ -390,8 +447,9 @@ class Transcriber:
         assert WhisperModel is not None
         local = self._ensure_files()
         if local:
-            return WhisperModel(local, device=device, compute_type=compute_type,
-                                cpu_threads=max(0, int(self.cfg.cpu_threads or 0)))
+            return _reuse_encoder_output(WhisperModel(
+                local, device=device, compute_type=compute_type,
+                cpu_threads=max(0, int(self.cfg.cpu_threads or 0))))
         # Cached models load straight from disk: asking the Hugging Face hub first costs
         # network round-trips on *every* load and model switch. Uncached ones are downloaded
         # with a progress callback so the UI can show a real percentage.
@@ -402,12 +460,12 @@ class Transcriber:
         except Exception:
             logger.info("model %s not cached; downloading", self.cfg.model_size)
             source = self._download_with_progress() or self.cfg.model_size
-        return WhisperModel(
+        return _reuse_encoder_output(WhisperModel(
             source,
             device=device,
             compute_type=compute_type,
             cpu_threads=max(0, int(self.cfg.cpu_threads or 0)),
-        )
+        ))
 
     def _download_with_progress(self) -> str | None:
         """Download the model snapshot reporting 0..1 through ``self.progress_cb``.
@@ -647,6 +705,9 @@ class Transcriber:
         inference_s = time.perf_counter() - t0
 
         text = self._filter_segments(segments, rms)
+        # faster-whisper exposes segment-level decoding diagnostics. Flag a final for
+        # human review when retained speech has weak log probability; do not alter text.
+        event.uncertain = bool(seg.is_final and self._has_uncertain_segments(segments))
         self._maybe_lock_language(seg, info, audio_s)
 
         event.text = text
@@ -696,7 +757,7 @@ class Transcriber:
             opts["hotwords"] = ", ".join(self.hint_terms)[:MAX_PROMPT_CHARS]
         if is_final:
             opts.update(
-                beam_size=max(1, int(self.cfg.final_beam_size)),
+                beam_size=self.final_beam_size,
                 vad_filter=bool(self.cfg.use_internal_vad),
                 temperature=(0.0, 0.2, 0.4, 0.6),
                 initial_prompt=self._build_prompt(prompt),
@@ -709,6 +770,15 @@ class Transcriber:
                 initial_prompt=self._build_prompt(None),
             )
         return opts
+
+    @staticmethod
+    def _has_uncertain_segments(segments: list[Any]) -> bool:
+        """Whether any decoded words have weak acoustic likelihood."""
+        return any(
+            (getattr(s, "text", "") or "").strip()
+            and float(getattr(s, "avg_logprob", 0.0) or 0.0) < -1.0
+            for s in segments
+        )
 
     @staticmethod
     def _filter_segments(segments: list[Any], rms: float) -> str:

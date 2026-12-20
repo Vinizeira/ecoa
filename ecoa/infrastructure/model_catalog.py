@@ -47,7 +47,7 @@ class ModelSpec:
     speed: str                # short pt-BR description
     description: str
     license: str
-    #: sherpa only: "nemo_offline" | "nemo_online" | "sense_voice"
+    #: sherpa only: "nemo_offline" | "nemo_online" | "sense_voice" | "moonshine"
     kind: str = ""
     #: languages the model can transcribe among en/pt/es (drives auto-detection)
     supports: tuple[str, ...] = ("en", "pt", "es")
@@ -187,6 +187,22 @@ CATALOG: tuple[ModelSpec, ...] = (
         description="Leve e muito rápido para idiomas asiáticos. "
                     "Não entende português nem espanhol.",
         license="FunASR Model License"),
+    ModelSpec(
+        # English only: Moonshine has no Portuguese model, and its non-English models
+        # (es, ar, ja, ...) are under a non-commercial license, so they are not listed.
+        id="moonshine-base-en", name="Moonshine Base EN", backend="sherpa", kind="moonshine",
+        repo="csukuangfj2/sherpa-onnx-moonshine-base-en-quantized-2026-02-27",
+        revision="8f4d6c58c03d40bcea40043bb7120a878f2bbef6",
+        files=(_w("tokens.txt", 549350),
+               _w("encoder_model.ort", 31326816,
+                  "7c66495948d0d08ec1af454cd4b5514862ae6511e94712a60e6d83eaec8dc8cf"),
+               _w("decoder_model_merged.ort", 109424400,
+                  "d9d7b333af34bc552580576ddcf248a1c6c839e0d3b43b09afb9376ed009899d")),
+        languages="Somente inglês", quality="Boa", supports=("en",),
+        speed="Muito rápido no processador",
+        description="Leve e muito rápido sem placa de vídeo, com pontuação. "
+                    "Não entende português nem espanhol e não aceita dicas de vocabulário.",
+        license="MIT (Useful Sensors)"),
     # ---- legacy faster-whisper sizes (old configs); usable, not listed
     ModelSpec(id="base", name="Whisper Base", backend="whisper", repo="Systran/faster-whisper-base",
               revision="main", files=(_w("config.json", 2309), _w("tokenizer.json", 2203239), _w("vocabulary.txt", 459861),

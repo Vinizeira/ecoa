@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 
 REPO = "Vinizeira/ecoa"   # public source repo; installers are attached to its releases
 API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
+LIST_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 RELEASES_URL = f"https://github.com/{REPO}/releases"
 USER_AGENT = "Ecoa-updater"
 TIMEOUT_S = 5.0
@@ -192,28 +193,51 @@ def _digest(asset: dict) -> str | None:
     return None
 
 
-def parse_release(release: Any, current: str = __version__) -> UpdateInfo | None:
-    """UpdateInfo when ``release`` (GitHub API JSON) is a newer, usable release."""
+def _release_info(release: Any) -> UpdateInfo | None:
+    """UpdateInfo for any published, usable release (newer or not)."""
     if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
         return None
     tag = str(release.get("tag_name") or "")
     version = tag.lstrip("vV")
-    if parse_version(version) is None or not is_newer(version, current):
+    if parse_version(version) is None:
         return None
     asset = select_asset(release, version)
     if asset is None:
-        log.info("update %s has no %s asset; ignoring", version, asset_name(version))
+        log.info("release %s has no %s asset; ignoring", version, asset_name(version))
         return None
     url = str(asset.get("browser_download_url") or "")
     size = asset.get("size")
     if not is_allowed_url(url) or not isinstance(size, int) or not 0 < size <= MAX_INSTALLER_BYTES:
-        log.warning("update %s: unusable asset (url=%r size=%r)", version, url, size)
+        log.warning("release %s: unusable asset (url=%r size=%r)", version, url, size)
         return None
     page = str(release.get("html_url") or "")
     return UpdateInfo(version=version, tag=tag,
                       page_url=page if is_allowed_url(page) else f"{RELEASES_URL}/tag/{tag}",
                       notes=str(release.get("body") or ""), asset_name=asset_name(version),
                       asset_url=url, size=size, sha256=_digest(asset))
+
+
+def parse_release(release: Any, current: str = __version__) -> UpdateInfo | None:
+    """UpdateInfo when ``release`` (GitHub API JSON) is a newer, usable release."""
+    info = _release_info(release)
+    return info if info is not None and is_newer(info.version, current) else None
+
+
+def list_releases(*, http: Http | None = None) -> list[UpdateInfo]:
+    """Published releases with an installer, newest first. Raises UpdateError on any failure.
+
+    Network only when called (the "Mostrar versões anteriores" button).
+    """
+    try:
+        data = (http or UrllibHttp()).get_json(LIST_URL, TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 - offline / 403 rate limit / DNS / bad JSON
+        log.info("release list failed: %s", exc)
+        raise UpdateError("Não foi possível carregar as versões") from exc
+    if not isinstance(data, list):
+        raise UpdateError("Resposta inesperada do GitHub")
+    infos = [i for i in map(_release_info, data) if i is not None]
+    infos.sort(key=lambda i: parse_version(i.version) or (), reverse=True)
+    return infos
 
 
 def check_for_update(current: str = __version__, *, http: Http | None = None,

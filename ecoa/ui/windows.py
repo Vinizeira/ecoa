@@ -461,6 +461,7 @@ class DockedWindow(QWidget):
     requestFocusView = pyqtSignal()
     requestSettings = pyqtSignal()
     requestCopy = pyqtSignal()
+    requestReadAloud = pyqtSignal()
     requestClear = pyqtSignal()
     requestHide = pyqtSignal()
     requestToggleMode = pyqtSignal()
@@ -538,33 +539,45 @@ class DockedWindow(QWidget):
         titles = QVBoxLayout()
         titles.setSpacing(2)
         self.title = _set_role(QLabel("Ecoa"), "title")
-        state_row = QHBoxLayout()
-        state_row.setSpacing(6)
-        self.dot = StatusDot(self.header, diameter=8)
+        # Status chip filled with the state colour (v3.1). It lives in the title column, which the
+        # header layout keeps left of the buttons, so the label can elide but never slide under them.
+        self.status_chip = _set_role(QFrame(self.header), "statuschip", tone="ready")
+        self.status_chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        state_row = QHBoxLayout(self.status_chip)
+        state_row.setContentsMargins(4, 1, 10, 1)
+        state_row.setSpacing(2)
+        self.dot = StatusDot(self.status_chip, diameter=6, color_role="on_role")
         self.dot.setFixedSize(16, 16)
-        self.state_label = ElidedLabel("Carregando", self.header, px=12)
+        self.state_label = ElidedLabel("Carregando", self.status_chip, px=12, color_role="on_role")
+        # Preferred (not Ignored): the chip sizes to the text, yet can still shrink and elide.
+        self.state_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         state_row.addWidget(self.dot)
         state_row.addWidget(self.state_label, 1)
+        chip_row = QHBoxLayout()
+        chip_row.addWidget(self.status_chip)
+        chip_row.addStretch(1)
         titles.addWidget(self.title)
-        titles.addLayout(state_row)
+        titles.addLayout(chip_row)
         header.addWidget(self.mascot)
         header.addLayout(titles, 1)
         self.btn_listen = IconButton("play", "Começar a ouvir", self.header, size=36, icon_size=16,
                                      variant="primary")
         self.btn_copy = IconButton("copy", "Copiar o último trecho", self.header)
+        self.btn_read = IconButton("speaker", "Ler em voz alta", self.header)
         self.btn_focus = IconButton("focus", "Voltar para a pílula (compacta)", self.header)
         self.btn_settings = IconButton("settings", "Configurações (Ctrl+,)", self.header)
         self.btn_more = IconButton("more", "Mais opções (posição, pílula, limpar…)", self.header)
         self.btn_close = IconButton("close", "Ocultar (reabra pela bandeja)", self.header)
-        for b in (self.btn_listen, self.btn_copy, self.btn_focus, self.btn_settings, self.btn_more,
+        for b in (self.btn_listen, self.btn_copy, self.btn_read, self.btn_focus, self.btn_settings, self.btn_more,
                   self.btn_close):
             header.addWidget(b)
         self._root.addWidget(self.header)
 
         self.btn_listen.clicked.connect(lambda *_: self.requestToggleListen.emit())
         self.btn_copy.clicked.connect(lambda *_: self.requestCopy.emit())
+        self.btn_read.clicked.connect(lambda *_: self.requestReadAloud.emit())
         self.btn_focus.clicked.connect(lambda *_: self.requestFocusView.emit())
-        self.btn_more.clicked.connect(lambda *_: self.requestContextMenu.emit(
+        self.btn_more.clicked.connect(lambda *_: self.requestPositionMenu.emit(
             self.btn_more.mapToGlobal(QPoint(0, self.btn_more.height() + 4))))
         self.btn_settings.clicked.connect(lambda *_: self.requestSettings.emit())
         self.btn_close.clicked.connect(lambda *_: self.requestHide.emit())
@@ -577,7 +590,7 @@ class DockedWindow(QWidget):
         self.banner_text = QLabel("")
         self.banner_text.setWordWrap(True)
         self.banner_retry = QPushButton("Tentar de novo")
-        self.banner_retry.setProperty("variant", "ghost")
+        self.banner_retry.setProperty("variant", "primary")
         self.banner_retry.setCursor(Qt.CursorShape.PointingHandCursor)
         self.banner_retry.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.banner_retry.clicked.connect(lambda *_: self.requestToggleListen.emit())
@@ -719,6 +732,11 @@ class DockedWindow(QWidget):
                                           "error") else "ready")
         self.state_label.setText(label)
         self.state_label.setToolTip(tooltip)
+        tone = {"loading": "loading", "processing": "loading", "error": "error"}.get(key, "ready")
+        if key == "ready" and not model_ready:
+            tone = "sleeping"
+        self.status_chip.setProperty("tone", tone)
+        _repolish(self.status_chip)
         self.mascot.apply_app_state(key)
         self.mascot.set_standby(key == "ready" and not model_ready)
         self.empty.set_state(key, model_ready=model_ready, message=message, progress=progress)

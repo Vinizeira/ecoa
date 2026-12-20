@@ -358,7 +358,7 @@ class GlassPanel(QWidget):
     """
 
     def __init__(self, parent: "QWidget | None" = None, radius: float = 20.0,
-                 shadow_margin: int = 0, aurora: bool = True) -> None:
+                 shadow_margin: int = 0, aurora: bool = False) -> None:
         require_qt()
         super().__init__(parent)
         self._radius = float(radius)
@@ -428,18 +428,7 @@ class GlassPanel(QWidget):
             glow.setColorAt(0.0, qcolor(accent, 30 if th.is_dark else 22))
             glow.setColorAt(1.0, qcolor(accent, 0))
             p.fillRect(rect, QBrush(glow))
-        sheen = QLinearGradient(rect.topLeft(), QPointF(rect.left(), rect.top() + rect.height() * 0.35))
-        sheen.setColorAt(0.0, QColor(255, 255, 255, 14 if th.is_dark else 60))
-        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
-        p.fillRect(rect, QBrush(sheen))
-        p.restore()
-
-        border = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        border.setColorAt(0.0, qcolor(th.rgba("glass_highlight")))
-        border.setColorAt(1.0, qcolor(th.rgba("glass_border")))
-        p.setPen(QPen(QBrush(border), 1.0))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), r, r)
+        p.restore()                                              # v3.1: no outline, flat fill only
         p.end()
 
 
@@ -468,7 +457,7 @@ class WaveformVisualizer(QWidget):
     RELEASE_S = 0.18
     STALE_S = 0.15
 
-    def __init__(self, bars: int = 40, parent: "QWidget | None" = None, glow: bool = True) -> None:
+    def __init__(self, bars: int = 40, parent: "QWidget | None" = None, glow: bool = False) -> None:
         require_qt()
         super().__init__(parent)
         self._n = max(8, int(bars))
@@ -635,12 +624,15 @@ class StatusDot(QWidget):
     Colour changes cross-fade over ``MOTION['base']`` ms.
     """
 
-    def __init__(self, parent: "QWidget | None" = None, diameter: int = 8) -> None:
+    def __init__(self, parent: "QWidget | None" = None, diameter: int = 8,
+                 color_role: str | None = None) -> None:
         require_qt()
         super().__init__(parent)
         self._d = float(diameter)
         self._key = "ready"
+        self._fixed_role = color_role         # e.g. "on_role" when the dot sits on a filled chip
         self._role, self._pulse = _DOT_STYLE["ready"]
+        self._role = color_role or self._role
         self._color = qcolor(current_theme().rgba(self._role))
         self._t0 = time.monotonic()
         self._timer = QTimer(self)
@@ -660,6 +652,7 @@ class StatusDot(QWidget):
         key = key if key in _DOT_STYLE else "ready"
         self._key = key
         role, pulse = _DOT_STYLE[key]
+        role = self._fixed_role or role
         self._pulse = pulse
         if role != self._role:
             self._role = role
@@ -712,19 +705,10 @@ class StatusDot(QWidget):
         t = time.monotonic() - self._t0
         p.setPen(Qt.PenStyle.NoPen)
 
-        glow_scale, dot_alpha = 1.0, 255
+        dot_alpha = 255
         if self._pulse == "breathe":
             s = 0.5 + 0.5 * math.sin(t * 2 * math.pi / 0.9)
-            glow_scale, dot_alpha = 0.8 + 0.5 * s, int(180 + 75 * s)
-        elif self._pulse == "glow":
-            glow_scale = 1.3
-
-        # Soft glow halo (radial gradient: colour -> transparent).
-        halo = QRadialGradient(c, r * 2.4 * glow_scale)
-        halo.setColorAt(0.0, QColor(col.red(), col.green(), col.blue(), 110))
-        halo.setColorAt(1.0, QColor(col.red(), col.green(), col.blue(), 0))
-        p.setBrush(QBrush(halo))
-        p.drawEllipse(c, r * 2.4 * glow_scale, r * 2.4 * glow_scale)
+            dot_alpha = int(180 + 75 * s)
 
         if self._pulse in ("ring", "ring_fast"):
             period = 0.9 if self._pulse == "ring_fast" else 1.6
@@ -877,7 +861,7 @@ class IconButton(QAbstractButton):
                 p.setBrush(QBrush(g))
             else:
                 p.setBrush(qcolor(th.rgba("input_bg")))
-            p.setPen(QPen(qcolor(th.rgba("glass_highlight"), 60), 1.0))
+            p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(rect)
             base = th.rgba("on_accent") if enabled else th.rgba("text_disabled")
             hover_col = base
@@ -953,6 +937,10 @@ class TranscriptionLabel(QWidget):
         self._max_finals = max(10, int(max_finals))
         self._font_px = int(font_px or (14 if single_line else 16))
         self._finals: list[str] = []
+        self._final_uids: list[int] = []
+        self._final_times: list[float] = []
+        self._correction_pending: dict[int, tuple[Any, str]] = {}
+        self._correction_before: dict[tuple[int, float], tuple[str, str]] = {}
         self._partial = ""
         self._partial_uid = -1
         self._placeholder = ""
@@ -1025,8 +1013,13 @@ class TranscriptionLabel(QWidget):
         self.update()
 
     @guarded
-    def commit_final(self, uid: int, text: str) -> None:
+    def commit_final(self, uid: int, text: str, ts: float | None = None) -> None:
         """Commit a final: previous fresh -> old, new text becomes fresh and animates in."""
+        pending = self._correction_pending.pop(int(uid), None)
+        if pending is not None:
+            match, prefix = pending
+            residual = getattr(match, "current_residual_text", "") or ""
+            text = prefix + residual if residual.strip() else ""
         text = (text or "").strip()
         had_partial = bool(self._partial)
         if self._partial_uid == int(uid) or not text:
@@ -1045,6 +1038,8 @@ class TranscriptionLabel(QWidget):
             self._prev_line = "" if had_partial else self.last_final
             self._prev_line_partial = False
         self._finals.append(text)
+        self._final_uids.append(int(uid))
+        self._final_times.append(float(ts or 0.0))
         if not self._single:
             if len(self._finals) > 1:
                 self._append_old(self._finals[-2])
@@ -1067,8 +1062,82 @@ class TranscriptionLabel(QWidget):
         self.update()
 
     @guarded
+    def apply_correction(self, match: Any) -> bool:
+        target = self._find_final(match.previous_utterance_id, match.previous_created_at)
+        if target is None:
+            return False
+        original = self._finals[target]
+        source = str(match.previous_text or "")
+        if not source or original.count(source) != 1:
+            return False
+        offset = original.index(source)
+        start, end = int(match.previous_span_start), int(match.previous_span_end)
+        if not 0 <= start <= end <= len(source):
+            return False
+        prefix = original[:offset]
+        speaker_tag = f"{match.speaker}: "
+        if not prefix and source.startswith(speaker_tag):
+            prefix = speaker_tag
+        self._correction_before[(int(match.previous_utterance_id), float(match.previous_created_at))] = (original, prefix)
+        self._finals[target] = original[:offset + start] + str(match.corrected_text) + original[offset + end:]
+        current = self._find_final(match.current_utterance_id, match.current_created_at)
+        current_residual = getattr(match, "current_residual_text", "") or ""
+        residual = ((current_residual if not prefix or current_residual.startswith(prefix)
+                     else prefix + current_residual) if current_residual.strip() else "")
+        if current is None:
+            self._correction_pending[int(match.current_utterance_id)] = (match, prefix)
+        elif residual.strip():
+            self._finals[current] = residual.strip()
+        else:
+            self._drop_final(current)
+        self._refresh_correction_view()
+        return True
+
+    @guarded
+    def undo_correction(self, match: Any) -> None:
+        self._correction_pending.pop(int(match.current_utterance_id), None)
+        key = int(match.previous_utterance_id), float(match.previous_created_at)
+        target = self._find_final(*key)
+        before = self._correction_before.pop(key, None)
+        prefix = before[1] if before is not None else ""
+        if target is not None:
+            self._finals[target] = before[0] if before is not None else str(match.previous_text)
+        current = self._find_final(match.current_utterance_id, match.current_created_at)
+        current_text = str(match.current_text or "")
+        text = current_text if not prefix or current_text.startswith(prefix) else prefix + current_text
+        if current is None and text.strip():
+            self._finals.append(text.strip())
+            self._final_uids.append(int(match.current_utterance_id))
+            self._final_times.append(float(match.current_created_at))
+        elif current is not None:
+            self._finals[current] = text
+        self._refresh_correction_view()
+
+    def _find_final(self, uid: int, ts: float) -> int | None:
+        key = int(uid), float(ts)
+        return next((i for i, item in enumerate(zip(self._final_uids, self._final_times))
+                     if item == key), None)
+
+    def _drop_final(self, index: int) -> None:
+        del self._finals[index]
+        del self._final_uids[index]
+        del self._final_times[index]
+
+    def _refresh_correction_view(self) -> None:
+        if not self._single:
+            self._rebuild_old()
+            self._render_fresh()
+            self._relayout()
+        self._prev_line = ""
+        self.update()
+
+    @guarded
     def clear_all(self) -> None:
         self._finals.clear()
+        self._final_uids.clear()
+        self._final_times.clear()
+        self._correction_pending.clear()
+        self._correction_before.clear()
         self._partial, self._partial_uid = "", -1
         self._prev_line = ""
         self._enter_anim.stop()
@@ -1482,10 +1551,7 @@ class ProgressStrip(QWidget):
         else:
             bar = QRectF(0, 0, r.width() * self._value, r.height())
         if bar.width() > 0:
-            g = QLinearGradient(bar.topLeft(), bar.topRight())
-            g.setColorAt(0.0, qcolor(th.rgba("accent")))
-            g.setColorAt(1.0, qcolor(th.rgba("accent_2")))
-            p.setBrush(QBrush(g))
+            p.setBrush(qcolor(th.rgba("live")))              # v3.1: in-progress is yellow
             p.drawRoundedRect(bar, 2, 2)
         p.end()
 
@@ -1568,7 +1634,7 @@ class Toast(QWidget):
         r = min(12.0, rect.height() / 2.0)
         surface = th.rgba("surface_alt")
         role = th.rgba(self._role)
-        p.setPen(QPen(qcolor(role, 120), 1.0))
+        p.setPen(Qt.PenStyle.NoPen)                               # v3.1: no outlines
         p.setBrush(qcolor(with_alpha(mix(surface, role, 0.10), 246)))
         p.drawRoundedRect(rect, r, r)
         # Leading status dot in the level colour.

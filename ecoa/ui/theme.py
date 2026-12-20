@@ -43,8 +43,8 @@ ASSETS_DIR = resource_path("ecoa", "ui", "assets")
 QSS_PATH = Path(__file__).with_name("styles.qss")
 _TOKEN_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
 
-DEFAULT_ACCENT = "#22D3EE"   # neon cyan
-ALT_ACCENT = "#A855F7"       # electric purple
+DEFAULT_ACCENT = "#5B3FB8"   # uva: the brand purple (same as Eco's body)
+ALT_ACCENT = "#35D07F"       # broto: the brand green
 
 def chevron_url(color_hex: str) -> str:
     """``url(...)`` of a chevron-down SVG in ``color_hex`` for QSS ``image:`` (combo arrows).
@@ -168,59 +168,85 @@ def qss_color(c: RGBA) -> str:
 # --------------------------------------------------------------------------- palettes
 # Base palettes. ``surface`` is the effective (opaque-equivalent) glass colour used
 # for contrast maths; glass_top / glass_bottom are the translucent paint colours.
-DARK: dict[str, RGBA] = {
-    "bg": (11, 14, 20, 255),
-    "surface": (20, 24, 33, 255),
-    "surface_alt": (28, 33, 45, 255),
-    "glass_top": (30, 35, 48, 214),
-    "glass_bottom": (13, 16, 24, 230),
-    "glass_border": (255, 255, 255, 26),
-    "glass_highlight": (255, 255, 255, 46),
-    "text": (241, 245, 249, 255),          # slate-100
-    "text_secondary": (168, 177, 194, 255),
-    "text_muted": (132, 143, 163, 255),    # partial / provisional text
-    "text_disabled": (88, 97, 115, 255),
-    "success": (52, 211, 153, 255),        # emerald-400: listening
-    "warning": (251, 191, 36, 255),        # amber-400: processing
-    "danger": (248, 113, 113, 255),        # red-400: error
-    "idle": (148, 163, 184, 255),          # slate-400: paused
-    "input_bg": (255, 255, 255, 13),
-    "input_border": (255, 255, 255, 30),
-    "hover_bg": (255, 255, 255, 18),
-    "pressed_bg": (255, 255, 255, 10),
+DARK: dict[str, RGBA] = {           # v3.1 "grafite": black/graphite surfaces, no borders
+    "bg": (0, 0, 0, 255),
+    "surface": (14, 13, 18, 255),          # panel #0E0D12
+    "surface_alt": (28, 26, 34, 255),      # card #1C1A22
+    "glass_top": (14, 13, 18, 250),        # top == bottom: panels paint flat
+    "glass_bottom": (14, 13, 18, 250),
+    "glass_border": (38, 36, 46, 255),     # menus/tooltips only; panels and cards have no outline
+    "glass_highlight": (38, 36, 46, 255),
+    "lip": (0, 0, 0, 255),                 # 3-5 px bottom edge that gives cards/keys their relief
+    "text": (247, 245, 250, 255),
+    "text_secondary": (180, 175, 192, 255),
+    "text_muted": (143, 138, 156, 255),    # partial / provisional text
+    "text_disabled": (92, 88, 104, 255),
+    "success": (53, 208, 127, 255),        # broto: listening
+    "warning": (255, 194, 41, 255),        # sol: processing
+    "danger": (255, 106, 85, 255),         # coral: error
+    "idle": (143, 138, 156, 255),
+    "input_bg": (28, 26, 34, 255),
+    "input_border": (38, 36, 46, 255),     # slider/switch track, never an outline
+    "hover_bg": (255, 255, 255, 16),
+    "pressed_bg": (0, 0, 0, 40),
     "scrollbar": (255, 255, 255, 46),
     "scrollbar_hover": (255, 255, 255, 90),
-    "tooltip_bg": (24, 28, 38, 245),
-    "menu_bg": (20, 24, 33, 248),
-    "shadow": (0, 0, 0, 150),
+    "tooltip_bg": (28, 26, 34, 250),
+    "menu_bg": (28, 26, 34, 250),
+    "shadow": (0, 0, 0, 120),
+    "key_bg": (247, 245, 250, 255),        # keycaps invert: light keys on the dark theme
+    "key_text": (14, 11, 20, 255),
+    "key_lip": (169, 163, 184, 255),
 }
 
-LIGHT: dict[str, RGBA] = {
-    "bg": (244, 246, 250, 255),
-    "surface": (250, 251, 253, 255),
-    "surface_alt": (236, 240, 246, 255),
-    "glass_top": (255, 255, 255, 224),
-    "glass_bottom": (241, 244, 249, 236),
-    "glass_border": (15, 23, 42, 26),
-    "glass_highlight": (255, 255, 255, 200),
-    "text": (15, 23, 42, 255),             # slate-900
-    "text_secondary": (71, 85, 105, 255),  # slate-600
-    "text_muted": (95, 109, 130, 255),
-    "text_disabled": (160, 171, 187, 255),
-    "success": (4, 120, 87, 255),          # emerald-700 (AA as text on light glass)
-    "warning": (180, 83, 9, 255),          # amber-700
-    "danger": (220, 38, 38, 255),          # red-600
-    "idle": (100, 116, 139, 255),          # slate-500
-    "input_bg": (15, 23, 42, 8),
-    "input_border": (15, 23, 42, 36),
-    "hover_bg": (15, 23, 42, 14),
-    "pressed_bg": (15, 23, 42, 24),
-    "scrollbar": (15, 23, 42, 50),
-    "scrollbar_hover": (15, 23, 42, 100),
-    "tooltip_bg": (15, 23, 42, 240),
+LIGHT: dict[str, RGBA] = {          # v3.1 "névoa": off-white panel, white cards
+    "bg": (230, 226, 238, 255),
+    "surface": (246, 244, 249, 255),       # panel #F6F4F9
+    "surface_alt": (255, 255, 255, 255),   # card #FFFFFF
+    "glass_top": (246, 244, 249, 252),
+    "glass_bottom": (246, 244, 249, 252),
+    "glass_border": (230, 226, 238, 255),
+    "glass_highlight": (230, 226, 238, 255),
+    "lip": (222, 218, 230, 255),
+    "text": (18, 16, 22, 255),
+    "text_secondary": (78, 72, 92, 255),
+    "text_muted": (106, 100, 120, 255),
+    "text_disabled": (170, 165, 182, 255),
+    "success": (22, 128, 72, 255),         # broto, darkened for AA as text
+    "warning": (168, 98, 0, 255),
+    "danger": (200, 52, 34, 255),
+    "idle": (106, 100, 120, 255),
+    "input_bg": (255, 255, 255, 255),
+    "input_border": (222, 218, 230, 255),
+    "hover_bg": (91, 63, 184, 14),
+    "pressed_bg": (91, 63, 184, 26),
+    "scrollbar": (18, 16, 22, 50),
+    "scrollbar_hover": (18, 16, 22, 100),
+    "tooltip_bg": (18, 16, 22, 240),
     "menu_bg": (255, 255, 255, 250),
-    "shadow": (15, 23, 42, 70),
+    "shadow": (18, 16, 22, 50),
+    "key_bg": (18, 16, 22, 255),           # keycaps invert: black keys on the light theme
+    "key_text": (255, 255, 255, 255),
+    "key_lip": (0, 0, 0, 255),
 }
+
+# Fixed role colours (v3.1): each role keeps its own hue and luminance in every theme, so a
+# low-vision user never gets a same-colour screen. Text on all of them is INK.
+INK: RGBA = (14, 11, 20, 255)
+ROLE_COLORS: dict[str, RGBA] = {
+    "primary": (53, 208, 127, 255),        # broto: Começar a ouvir, Salvar, Copiar, Tentar de novo
+    "primary_lip": (31, 164, 99, 255),
+    "live": (255, 194, 41, 255),           # sol: live dictation card, loading progress
+    "live_lip": (217, 154, 0, 255),
+    "state_ready": (53, 208, 127, 255),    # docked header status chip fills
+    "state_loading": (255, 194, 41, 255),
+    "state_error": (255, 106, 85, 255),
+    "state_sleeping": (180, 155, 255, 255),
+    "lang_pt": (180, 155, 255, 255),       # lilás
+    "lang_en": (255, 194, 41, 255),        # sol
+}
+ON_ROLE_PAIRS = ("live", "state_ready", "state_loading", "state_error", "state_sleeping",
+                 "lang_pt", "lang_en")
 
 THEMES = ("dark", "light", "custom")
 
@@ -271,13 +297,23 @@ class Theme:
         base["accent_soft_strong"] = with_alpha(accent, 72)
         base["accent_border"] = with_alpha(accent, 110)
         # Accent used *as text* must pass AA on the surface (cyan on white does not).
-        base["accent_text"] = ensure_contrast(accent, surface, 4.5)
+        # Checked on both the panel and the card: links ("Copiar") sit on cards.
+        base["accent_text"] = ensure_contrast(ensure_contrast(accent, surface, 4.5), base["input_bg"], 4.5)
         base["on_accent"] = on_color(accent)
         base["selection_bg"] = with_alpha(accent, 90)
-        # Gradient partner for waveform/buttons: hue-ish shift towards purple (or cyan).
-        partner = hex_to_rgba(ALT_ACCENT if self.accent_hex.upper() != ALT_ACCENT else DEFAULT_ACCENT)
-        base["accent_2"] = mix(accent, partner, 0.55)
+        # v3 is flat: accent_2 is the accent itself, so every former accent gradient paints solid.
+        base["accent_2"] = accent
+        base["accent_lip"] = mix(accent, black, 0.28)          # bottom edge of chunky accent buttons
         base["tooltip_text"] = (241, 245, 249, 255)
+        base.update(ROLE_COLORS)
+        base["on_role"] = INK
+        base["on_primary"] = INK
+        base["primary_hover"] = mix(ROLE_COLORS["primary"], white, 0.14)
+        # A green accent would merge selection into the green primary: darken the primary then.
+        if contrast_ratio(accent, ROLE_COLORS["primary"]) < 1.3:
+            base["primary"] = base["primary_hover"] = mix(ROLE_COLORS["primary"], black, 0.45)
+            base["primary_lip"] = mix(ROLE_COLORS["primary_lip"], black, 0.45)
+            base["on_primary"] = on_color(base["primary"])
         return base
 
     # ------------------------------------------------------------------ accessors
@@ -288,6 +324,7 @@ class Theme:
         """All ``{{token}}`` values for styles.qss."""
         t: dict[str, str] = {k: qss_color(v) for k, v in self.colors.items()}
         t["font_family"] = f'"{self.font_family}"'
+        t["font_display"] = '"Bahnschrift"'                     # titles and labels; ships with Windows
         t["chevron_down"] = chevron_url(to_hex(self.rgba("text_secondary")))
         for k, v in TYPE_SCALE.items():
             t[f"fs_{k}"] = f"{v}px"
@@ -392,7 +429,7 @@ def _self_test() -> int:
     assert template, "styles.qss missing or empty"
     declared = set(unreplaced_tokens(template))
     print(f"styles.qss: {len(template.splitlines())} lines, {len(declared)} distinct tokens")
-    variants = [Theme("dark"), Theme("dark", ALT_ACCENT), Theme("light"),
+    variants = [Theme("dark"), Theme("dark", ALT_ACCENT), Theme("light"), Theme("light", ALT_ACCENT),
                 Theme("custom", "#F59E0B", 0.5), Theme("custom", "#FDE68A", 1.0)]
     for th in variants:
         css = render_qss(template, th.tokens())
@@ -406,7 +443,12 @@ def _self_test() -> int:
             "text_muted": contrast_ratio(th.rgba("text_muted"), surf),
             "accent_text": contrast_ratio(th.rgba("accent_text"), surf),
             "on_accent": contrast_ratio(th.rgba("on_accent"), th.rgba("accent")),
+            "muted/card": contrast_ratio(th.rgba("text_muted"), th.rgba("input_bg")),
+            "accent_text/card": contrast_ratio(th.rgba("accent_text"), th.rgba("input_bg")),
+            "key_text": contrast_ratio(th.rgba("key_text"), th.rgba("key_bg")),
+            "on_primary": contrast_ratio(th.rgba("on_primary"), th.rgba("primary")),
         }
+        checks.update({f"on_{k}": contrast_ratio(th.rgba("on_role"), th.rgba(k)) for k in ON_ROLE_PAIRS})
         for k, v in checks.items():
             assert v >= 4.5, f"{th.name}/{th.accent_hex}: {k} contrast {v:.2f} < 4.5"
         print(f"  {th.name:<6} {th.accent_hex:<8} op={th.opacity:.2f}  OK  "

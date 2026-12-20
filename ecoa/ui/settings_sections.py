@@ -35,6 +35,7 @@ if QT_AVAILABLE:
         QLineEdit,
         QProgressBar,
         QPushButton,
+        QTextEdit,
         QVBoxLayout,
         QWidget,
     )
@@ -531,7 +532,7 @@ class _VocabRow(QWidget):
 
 
 class WordsPage(QWidget):
-    """values(): ``remove_fillers``, ``vocabulary`` (list of dicts), ``window_title_hint``."""
+    """values(): text cleanup, vocabulary, and local correction suggestion preferences."""
 
     def __init__(self, values: dict[str, Any]) -> None:
         require_qt()
@@ -572,6 +573,14 @@ class WordsPage(QWidget):
         add.clicked.connect(lambda *_: self.add_row("", "", focus=True))
         lay.addWidget(add, 0, Qt.AlignmentFlag.AlignLeft)
 
+        self.correction_suggestions = ToggleSwitch(bool(values.get("correction_suggestions", False)))
+        self.correction_suggestions.setAccessibleName("Detectar frase repetida com correção")
+        lay.addLayout(_row("Detectar quando eu repetir uma frase com uma correção",
+                           self.correction_suggestions,
+                           "Compara finais locais consecutivos da mesma fonte e pessoa. Troca apenas a "
+                           "frase anterior quando a mudança é pequena e clara; repetições idênticas ou "
+                           "ambíguas ficam separadas. Use Desfazer no cartão para restaurar o original."))
+
         sep2 = _role(QFrame(), "separator")
         sep2.setFixedHeight(1)
         lay.addWidget(sep2)
@@ -600,7 +609,8 @@ class WordsPage(QWidget):
         vocab = [{"phrase": r.phrase.text().strip(), "heard_as": r.heard.text().strip()}
                  for r in self.rows if r.phrase.text().strip()]
         return {"remove_fillers": bool(self.fillers.isChecked()), "vocabulary": vocab,
-                "window_title_hint": bool(self.title_hint.isChecked())}
+                "window_title_hint": bool(self.title_hint.isChecked()),
+                "correction_suggestions": bool(self.correction_suggestions.isChecked())}
 
 
 # =========================================================================== cleanup page
@@ -622,6 +632,37 @@ class CleanupPage(QWidget):
                            "Antes de inserir, corrige pontuação, números (“dois mil e vinte” → "
                            "“2020”) e autocorreções faladas (“às três, quer dizer, às quatro” → "
                            "“às quatro”)."))
+        self.profile = QComboBox()
+        for key, label in (("standard", "Natural"), ("professional", "Profissional"),
+                           ("concise", "Conciso"), ("casual", "Casual")):
+            self.profile.addItem(label, key)
+        self.profile.setCurrentIndex(max(0, self.profile.findData(values.get("writing_profile", "standard"))))
+        lay.addLayout(_row("Perfil de escrita", self.profile,
+                           "Escolha o estilo usado na limpeza com IA."))
+        self.templates = [dict(item) for item in values.get("personal_templates", [])
+                          if isinstance(item, dict) and item.get("name") and item.get("content")]
+        self.template_picker = QComboBox()
+        self.template_picker.addItem("Nenhum modelo", "")
+        for item in self.templates:
+            self.template_picker.addItem(str(item["name"]), str(item["name"]))
+        self.template_picker.setCurrentIndex(max(0, self.template_picker.findData(values.get("active_template", ""))))
+        self.template_name, self.template_content = QLineEdit(), QTextEdit()
+        self.template_name.setPlaceholderText("Nome do modelo")
+        self.template_content.setPlaceholderText("Instruções pessoais")
+        self.template_content.setAccessibleName("Instruções do modelo pessoal")
+        self.template_content.setFixedHeight(88)
+        self.template_picker.currentIndexChanged.connect(self._load_template)
+        controls = QHBoxLayout()
+        self.template_save, self.template_remove = QPushButton("Salvar modelo"), QPushButton("Apagar modelo")
+        self.template_save.clicked.connect(lambda *_: self._save_template())
+        self.template_remove.clicked.connect(lambda *_: self._remove_template())
+        controls.addWidget(self.template_save); controls.addWidget(self.template_remove)
+        lay.addLayout(_row("Modelo pessoal ativo", self.template_picker))
+        lay.addLayout(_row("Nome", self.template_name))
+        lay.addLayout(_row("Instruções", self.template_content))
+        lay.addLayout(controls)
+        self._load_template()
+
         privacy = _role(QLabel("Envia somente o TEXTO transcrito para a API do Claude (Anthropic). "
                                "O áudio nunca sai do seu computador. Se a API falhar ou demorar, o "
                                "texto original é inserido normalmente."), "caption", tone="warning")
@@ -674,4 +715,37 @@ class CleanupPage(QWidget):
             ai_cleanup.set_api_key("")
 
     def values(self) -> dict[str, Any]:
-        return {"ai_cleanup": bool(self.enabled.isChecked())}
+        return {"ai_cleanup": bool(self.enabled.isChecked()),
+                "writing_profile": str(self.profile.currentData() or "standard"),
+                "personal_templates": [dict(item) for item in self.templates],
+                "active_template": str(self.template_picker.currentData() or "")}
+
+    def _load_template(self, *_args: Any) -> None:
+        name = str(self.template_picker.currentData() or "")
+        item = next((item for item in self.templates if item["name"] == name), None)
+        self.template_name.setText(str(item["name"]) if item else "")
+        self.template_content.setText(str(item["content"]) if item else "")
+        self.template_remove.setEnabled(item is not None)
+
+    def _save_template(self) -> None:
+        name = self.template_name.text().strip()[:60]
+        content = self.template_content.toPlainText().strip()[:2000]
+        if not name or not content:
+            return
+        self.templates = [item for item in self.templates if item["name"] != name]
+        self.templates.append({"name": name, "content": content})
+        self.template_picker.blockSignals(True)
+        self.template_picker.clear()
+        self.template_picker.addItem("Nenhum modelo", "")
+        for item in self.templates:
+            self.template_picker.addItem(item["name"], item["name"])
+        self.template_picker.setCurrentIndex(self.template_picker.findData(name))
+        self.template_picker.blockSignals(False)
+        self._load_template()
+
+    def _remove_template(self) -> None:
+        name = str(self.template_picker.currentData() or "")
+        self.templates = [item for item in self.templates if item["name"] != name]
+        self.template_picker.removeItem(self.template_picker.currentIndex())
+        self.template_picker.setCurrentIndex(0)
+        self._load_template()
