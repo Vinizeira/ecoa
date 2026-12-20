@@ -645,7 +645,7 @@ class DockedWindow(QWidget):
 
         footer = QHBoxLayout()
         footer.setSpacing(8)
-        self.mode_chip = _set_role(QPushButton("OVERLAY"), "chip")
+        self.mode_chip = _set_role(QPushButton("NA TELA"), "chip")
         self.mode_chip.setCursor(Qt.CursorShape.PointingHandCursor)
         self.mode_chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.mode_chip.clicked.connect(lambda *_: self.requestToggleMode.emit())
@@ -708,7 +708,7 @@ class DockedWindow(QWidget):
 
     def set_mode(self, mode: str) -> None:
         typing = mode == "typing"
-        self.mode_chip.setText("DIGITAÇÃO" if typing else "OVERLAY")
+        self.mode_chip.setText("DIGITAÇÃO" if typing else "NA TELA")
         self.mode_chip.setToolTip("O texto é digitado no app em foco — clique para alternar" if typing
                                   else "O texto fica no Ecoa — clique para digitar nos outros apps")
 

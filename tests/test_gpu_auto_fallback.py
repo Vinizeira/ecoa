@@ -137,7 +137,7 @@ def test_cuda_hint_is_actionable_and_not_suppressed(app):
         asked = []
         card.enableRequested.connect(lambda: asked.append(True))
         assert _launch(s, card, "cuda") is True
-        assert card.btn_enable.text() == "Baixar aceleração" and card.btn_never.isHidden()
+        assert card.btn_enable.text() == f"Baixar e ativar ({gpu_hint.gpu_setup.CUDA_DOWNLOAD_ESTIMATE_LABEL})" and card.btn_never.isHidden()
         card.btn_enable.click()
         assert asked == [True] and card.isHidden()
 

@@ -99,11 +99,10 @@ class CollapsibleSection(QWidget):
         self.header.setFlat(True)
         self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.header.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.header.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.header.setCheckable(True)
         self.header.setAccessibleName(title)
         head = QVBoxLayout(self.header)
-        head.setContentsMargins(0, 4, 0, 4)
+        head.setContentsMargins(2, 4, 2, 4)       # 2 px sides: room for the focus ring
         head.setSpacing(2)
         self._label = _role(QLabel(), "value")
         self._label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)

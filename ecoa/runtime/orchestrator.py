@@ -497,7 +497,7 @@ class Orchestrator:
         if self.mode == "typing":
             self.typer.reset_spacing()
         self.bridge.mode.emit(self.mode)
-        self.bridge.toast.emit(f"Modo: {'DIGITAÇÃO' if self.mode == 'typing' else 'OVERLAY'}", "info")
+        self.bridge.toast.emit(f"Modo: {'DIGITAÇÃO' if self.mode == 'typing' else 'NA TELA'}", "info")
 
     def _on_ptt_press(self) -> None:
         # Push-to-talk always types into the focused app (Wispr Flow behaviour).

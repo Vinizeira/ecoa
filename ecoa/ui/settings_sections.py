@@ -3,7 +3,7 @@ Settings sections added on top of :class:`ecoa.ui.settings_dialog.SettingsDialog
 
 * **Modelos de voz** - catalogue of local speech models (download with progress / cancel,
   select, remove, active model) plus the language choice (automatic among en/pt/es, or fixed);
-* **Microfone** - input device, "Testar" with a live level meter, "Parar após silêncio";
+* **Microfone** - input device, "Testar microfone" with a live level meter, "Parar após silêncio";
 * **Palavras** - filler-word removal, custom vocabulary ("Ouvido como" corrections), project
   name from the focused window as a hint;
 * **Limpeza** - optional "Limpeza com IA" (Claude API, text only) and its API key.
@@ -242,7 +242,7 @@ class ModelsPage(QWidget):
         self.active_label.setWordWrap(True)
         lay.addWidget(self.active_label)
         intro = _role(QLabel("Tudo roda no seu computador: o áudio nunca sai dele. Baixe um modelo "
-                             "e clique em “Usar este”; a troca acontece em segundo plano. A "
+                             "e clique em “Usar este modelo”; a troca acontece em segundo plano. A "
                              f"aceleração NVIDIA acrescenta {gpu_setup.CUDA_DOWNLOAD_ESTIMATE_LABEL} "
                              "aos modelos Whisper "
                              "quando ainda não está instalada. Para baixar menos sem GPU, o "
@@ -304,7 +304,7 @@ class ModelsPage(QWidget):
             elif installed:
                 card.status.setText("Selecionado — salve para usar" if mid == self._selected and
                                     mid != self._active else ("Em uso" if mid == self._active else "Baixado"))
-                card.btn_main.setText("Usar este")
+                card.btn_main.setText("Usar este modelo")
                 card.btn_main.setProperty("variant", "primary")
                 card.btn_main.setEnabled(mid != self._selected)
             else:
@@ -399,7 +399,7 @@ class MicrophonePage(QWidget):
 
         test_row = QHBoxLayout()
         test_row.setSpacing(12)
-        self.btn_test = QPushButton("Testar")
+        self.btn_test = QPushButton("Testar microfone")
         self.btn_test.setProperty("variant", "ghost")
         self.btn_test.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_test.clicked.connect(lambda *_: self._toggle_test())
@@ -497,7 +497,7 @@ class MicrophonePage(QWidget):
                 pass
         self._level = 0.0
         self.meter.setValue(0)
-        self.btn_test.setText("Testar")
+        self.btn_test.setText("Testar microfone")
 
     @guarded
     def _tick(self) -> None:
@@ -567,7 +567,7 @@ class WordsPage(QWidget):
         for item in values.get("vocabulary") or []:
             if isinstance(item, dict):
                 self.add_row(str(item.get("phrase") or ""), str(item.get("heard_as") or ""))
-        add = QPushButton("+ Adicionar palavra")
+        add = QPushButton("Adicionar palavra")
         add.setProperty("variant", "ghost")
         add.setCursor(Qt.CursorShape.PointingHandCursor)
         add.clicked.connect(lambda *_: self.add_row("", "", focus=True))
@@ -653,7 +653,7 @@ class CleanupPage(QWidget):
         self.template_content.setFixedHeight(88)
         self.template_picker.currentIndexChanged.connect(self._load_template)
         controls = QHBoxLayout()
-        self.template_save, self.template_remove = QPushButton("Salvar modelo"), QPushButton("Apagar modelo")
+        self.template_save, self.template_remove = QPushButton("Salvar instruções"), QPushButton("Excluir instruções")
         self.template_save.clicked.connect(lambda *_: self._save_template())
         self.template_remove.clicked.connect(lambda *_: self._remove_template())
         controls.addWidget(self.template_save); controls.addWidget(self.template_remove)
@@ -686,7 +686,7 @@ class CleanupPage(QWidget):
                                 "caption", tone=tone)
         self.store_note.setWordWrap(True)
         lay.addWidget(self.store_note)
-        self.btn_forget = QPushButton("Apagar a chave salva")
+        self.btn_forget = QPushButton("Excluir chave salva")
         self.btn_forget.setProperty("variant", "ghost")
         self.btn_forget.setVisible(self._had_key)
         self.btn_forget.clicked.connect(lambda *_: self._forget())
