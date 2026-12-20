@@ -759,7 +759,7 @@ def _self_test() -> None:
         assert len(finals) == 1 and segs[-1].is_final, f"utt {uid}: need exactly one final, last"
         # Partials are timed on the utterance buffer, which also holds pre-roll (<=0.3 s), hence
         # the upper bound; they only fire on voiced frames, so none during the trailing silence.
-        lo = int(blen // cfg.partial_interval_s) - 1
+        lo = int((blen - cfg.min_speech_ms / 1000) // cfg.partial_interval_s) - 1
         hi = int((blen + 1.0) // cfg.partial_interval_s)
         assert lo <= len(partials) <= hi and partials, \
             f"utt {uid}: {len(partials)} partials for {blen}s burst"

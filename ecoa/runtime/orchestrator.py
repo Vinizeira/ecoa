@@ -53,6 +53,7 @@ class QtBridge(QObject):
     gpu_hint = pyqtSignal(str)           # "auto" | "cuda": friendly NVIDIA-acceleration card
     mode = pyqtSignal(str)
     toggle_visibility = pyqtSignal()
+    read_aloud = pyqtSignal()
     meeting_summary = pyqtSignal(object)
     correction_candidate = pyqtSignal(object)
     correction_applied = pyqtSignal(object)
@@ -81,7 +82,7 @@ class Orchestrator:
         self.cfg = cfg
         self.config_writer = config_writer
         self.lazy = lazy
-        self.mode = cfg.ui.start_mode if cfg.ui.start_mode in MODES else "overlay"
+        self.mode = cfg.ui.start_mode if cfg.ui.start_mode in MODES else "typing"
         self.bridge = QtBridge()
 
         # --- queues: bounded so a slow consumer applies back-pressure instead of
@@ -162,6 +163,7 @@ class Orchestrator:
         hk.on("toggle_listen", self.toggle_listen)
         hk.on("toggle_mode", self.toggle_mode)
         hk.on("toggle_visibility", self.bridge.toggle_visibility.emit)
+        hk.on("read_aloud", self.bridge.read_aloud.emit)
         hk.on("ptt_press", self._on_ptt_press)
         hk.on("ptt_release", self._on_ptt_release)
         try:
@@ -517,18 +519,23 @@ class Orchestrator:
                 return
             self._ptt_active = False
             started = self._ptt_started_listening
+        utt = self.segmenter._utt_id          # the utterance this release closes (0 = none)
         if started:
             self.stop_listening()             # stop_listening flushes the utterance
         else:
             threading.Timer(0.15, self.segmenter.flush).start()
         # Restore the previous mode only after the final has been typed.
-        threading.Timer(0.1, self._restore_mode_after_ptt).start()
+        threading.Timer(0.1, self._restore_mode_after_ptt, args=(utt,)).start()
 
-    def _restore_mode_after_ptt(self) -> None:
-        # Wait until the inference queue drained (bounded wait) so the final
-        # produced by the flush is still treated as "typing".
+    def _restore_mode_after_ptt(self, utt: int) -> None:
+        # Wait until the flushed final was queued and processed (bounded wait) so it is
+        # still treated as "typing". The segmenter stays in SPEECH until its final is queued;
+        # an empty queue alone is not enough, the flush runs 0.15 s after release.
         deadline = time.monotonic() + 10
-        while (not self.segment_q.empty() or self._busy) and time.monotonic() < deadline:
+        seg = self.segmenter
+        # Only the released utterance holds the mode: new speech after release is not typed.
+        while (((seg.state == seg.SPEECH and seg._utt_id == utt) or not self.segment_q.empty()
+                or self._busy) and time.monotonic() < deadline):
             time.sleep(0.05)
         with self._lock:
             prev = getattr(self, "_ptt_prev_mode", self.mode)
@@ -547,7 +554,7 @@ class Orchestrator:
         """
         c = self.cfg
         new_hotkeys = {k: prefs[k] for k in ("push_to_talk", "toggle_listen", "toggle_mode",
-                                             "toggle_visibility")
+                                             "toggle_visibility", "read_aloud")
                        if prefs.get(k) and prefs[k] != getattr(c.hotkeys, k)}
         model = prefs.get("model_size") or c.model.model_size
         lang = prefs.get("language", c.model.language) or None
@@ -769,6 +776,7 @@ class Orchestrator:
             seg = self.segment_q.get(timeout=0.5)
         except queue.Empty:
             return None
+        self._busy = True        # set before the queue looks empty, so waiters never miss this segment
         self._last_speech = time.monotonic()       # the segmenter only emits voiced audio
         while not seg.is_final and not self.segment_q.empty():
             try:
@@ -788,8 +796,8 @@ class Orchestrator:
                 continue
             if not seg.is_final and (not self._partials_enabled
                                      or time.monotonic() < self._next_partial_at):
+                self._busy = False
                 continue
-            self._busy = True
             t0 = time.monotonic()
             try:
                 self._process(seg)

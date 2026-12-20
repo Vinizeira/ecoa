@@ -30,9 +30,10 @@ class _FakeCT2:
         return ["float16", "int8_float16", "int8", "float32"]
 
 
-def _resolve(monkeypatch, *, device="auto", gpus=1, loadable=False):
+def _resolve(monkeypatch, *, device="auto", gpus=1, loadable=False, vram=8188):
     monkeypatch.setattr(tr, "ctranslate2", _FakeCT2(gpus))
     monkeypatch.setattr(tr, "cuda_runtime_loadable", lambda: loadable)
+    monkeypatch.setattr(tr, "_cuda_vram_mib", lambda: vram)
     t = tr.Transcriber(ModelConfig(device=device))
     return t._resolve_device()
 
@@ -46,6 +47,15 @@ def test_auto_without_cuda_dlls_picks_cpu_int8(monkeypatch, caplog):
 def test_auto_with_dlls_and_probe_ok_picks_cuda(monkeypatch):
     device, compute = _resolve(monkeypatch, loadable=True)
     assert device == "cuda" and compute == "float16"
+
+
+def test_low_vram_gpu_picks_int8_float16(monkeypatch):
+    assert _resolve(monkeypatch, loadable=True, vram=4096) == ("cuda", "int8_float16")
+    assert _resolve(monkeypatch, loadable=True, vram=None) == ("cuda", "float16")   # unknown
+    # an explicit GPU type is kept
+    monkeypatch.setattr(tr, "_cuda_vram_mib", lambda: 2048)
+    t = tr.Transcriber(ModelConfig(device="cuda", compute_type="float16"))
+    assert t._resolve_device() == ("cuda", "float16")
 
 
 def test_auto_without_gpu_is_cpu(monkeypatch):
@@ -130,3 +140,16 @@ def test_cuda_hint_is_actionable_and_not_suppressed(app):
         assert card.btn_enable.text() == "Baixar aceleração" and card.btn_never.isHidden()
         card.btn_enable.click()
         assert asked == [True] and card.isHidden()
+
+
+def test_final_beam_follows_resolved_device_unless_configured():
+    t = tr.Transcriber(ModelConfig())                  # default 0 = by device
+    t._device = "cpu"
+    assert t._decode_options(True, None)["beam_size"] == tr.CPU_FINAL_BEAM == 2
+    t._device = "cuda"
+    assert t._decode_options(True, None)["beam_size"] == tr.CUDA_FINAL_BEAM == 5
+    assert t._decode_options(False, None)["beam_size"] == 1      # partials stay greedy
+    t.cfg.final_beam_size = 3                          # an explicit value wins on any device
+    t._device = "cpu"
+    assert t._decode_options(True, None)["beam_size"] == 3
+    assert t.cfg.final_beam_size == 3                  # the saved config is never mutated

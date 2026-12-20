@@ -32,7 +32,9 @@ from .ui_components import QT_AVAILABLE, guarded, qcolor, require_qt, subscribe_
 log = logging.getLogger(__name__)
 
 MASCOT_STATES = ("idle", "listening", "speaking", "processing", "success", "error",
-                 "sleeping", "waving", "peek", "hanging")
+                 "sleeping", "waving", "peek", "hanging",
+                 # v3 reactions (art in assets/mascot; wiring to events still pending)
+                 "blink", "celebrate", "laugh", "shy", "cool", "love", "surprised", "confused", "wink")
 
 SLEEP_AFTER_S = 60.0
 SUCCESS_FOR_MS = 1200
@@ -182,7 +184,7 @@ class MascotView(QWidget):
     """Square widget that shows the mascot for a state (see module docstring)."""
 
     def __init__(self, size: int = 96, parent: "QWidget | None" = None, *, bob: bool = True,
-                 idle_pose: str = "idle", halo: bool = True) -> None:
+                 idle_pose: str = "idle", halo: bool = False) -> None:
         require_qt()
         super().__init__(parent)
         self._size = int(size)
