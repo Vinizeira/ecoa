@@ -73,6 +73,7 @@ from .windows import (
 )
 from .settings_dialog import GpuInstaller, ISLAND_POSITIONS
 from . import gpu_hint
+from .mascot import REACTION_MS, SUCCESS_FOR_MS
 from .updates import KEY_AUTO, UpdateController
 from ecoa.infrastructure.speech_out import SpeechOut
 
@@ -124,6 +125,7 @@ _PILL_LABEL = {"loading": "Carregando", "ready": "Pronto", "listening": "Ouvindo
 _ISLAND_ACTIVE = ("loading", "listening", "speaking", "processing", "error")
 _ISLAND_DICTATING = ("listening", "speaking", "processing")
 ISLAND_LINGER_MS = 1800
+DICTATION_MILESTONE = 100              # every Nth finished dictation the mascot celebrates
 
 #: preferences emitted by requestSettings (see module docstring)
 PREF_KEYS = ("model_size", "language", "opacity", "theme", "accent", "idle_unload_min",
@@ -320,7 +322,7 @@ class PremiumUI(QObject):
         d.requestToggleMode.connect(self.requestToggleMode.emit)
         d.requestContextMenu.connect(self._popup_menu)
         d.requestPositionMenu.connect(self._popup_position_menu)
-        d.history.copied.connect(lambda _t: self.toast("Copiado", "success", 1200))
+        d.history.copied.connect(lambda _t: (self.toast("Copiado", "success", 1200), self._mascot_react("love")))
         d.history.keepRequested.connect(self.requestKeepEntry.emit)
         d.history.correctionUndoRequested.connect(self.requestCorrectionUndo.emit)
         n, u = d.update_notice, self.updates
@@ -499,10 +501,16 @@ class PremiumUI(QObject):
             # The happy "success" pose is for a finished dictation (pause / push-to-talk). While
             # listening continuously, finals arrive every few seconds: stay on the open-eyed
             # listening pose instead of flashing closed happy eyes all the time.
-            self.pill.mascot.celebrate()
-            self.dock.mascot.celebrate()
-            self.dock.empty.mascot.celebrate()
+            done = int(self._settings.value("stats/dictations", 0) or 0) + 1
+            self._settings.setValue("stats/dictations", done)
+            if done % DICTATION_MILESTONE:
+                for m in self._mascots():
+                    m.celebrate()
+            else:
+                self._mascot_react("celebrate", 2 * SUCCESS_FOR_MS)
             self._peek_island()                 # show the result briefly, then hide
+        elif not text and not self._listening:
+            self._mascot_react("confused")      # the dictation ended but nothing was heard
         ms = float(getattr(ev, "time_to_text_ms", 0.0) or 0.0) or float(getattr(ev, "latency_ms", 0.0) or 0.0)
         if text and ms > 0:
             self.dock.set_latency(ms)
@@ -515,6 +523,13 @@ class PremiumUI(QObject):
             self.dock.latency.setToolTip("\n".join(tip))
         if lang:
             self.dock.set_language(lang)
+
+    def _mascots(self) -> tuple[Any, ...]:
+        return (self.pill.mascot, self.dock.mascot, self.dock.empty.mascot)
+
+    def _mascot_react(self, pose: str, ms: int = REACTION_MS) -> None:
+        for m in self._mascots():
+            m.react(pose, ms)
 
     @guarded
     def on_correction_applied(self, match: Any) -> None:
@@ -817,6 +832,9 @@ class PremiumUI(QObject):
         self.pill.apply_state(key, label=pill_label, model_ready=model_ready, progress=progress)
         self.pill.setToolTip(label if not detail else f"{label} · {detail}")
 
+        if model_name:
+            for m in self._mascots():
+                m.set_gpu(model_name.endswith("cuda"))   # label is "<size> · <device>"
         if model_name or switching_to:
             if switching_to:
                 pct = f" {int(progress * 100)}%" if (progress is not None and key != "loading") else ""
