@@ -54,7 +54,7 @@ log = logging.getLogger(__name__)
 
 if QT_AVAILABLE:
     from PyQt6.QtCore import QPoint, QRect, QRectF, QSettings, Qt, pyqtSignal
-    from PyQt6.QtGui import QCursor, QGuiApplication, QKeySequence, QShortcut
+    from PyQt6.QtGui import QAction, QCursor, QGuiApplication, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (
         QFrame,
         QHBoxLayout,
@@ -581,6 +581,12 @@ class DockedWindow(QWidget):
             self.btn_more.mapToGlobal(QPoint(0, self.btn_more.height() + 4))))
         self.btn_settings.clicked.connect(lambda *_: self.requestSettings.emit())
         self.btn_close.clicked.connect(lambda *_: self.requestHide.emit())
+        # Least-used first: when the header does not fit, these move into the "more" menu.
+        self._collapsible = [(b, QAction(b.accessibleName(), self)) for b in (self.btn_read, self.btn_focus)]
+        for b, act in self._collapsible:
+            act.setVisible(False)
+            act.triggered.connect(lambda *_, b=b: b.click())
+        self.overflow_actions = [act for _b, act in self._collapsible]
 
         # Error banner (only when there is history; the empty state carries the message itself).
         self.banner = _set_role(QFrame(self.panel), "banner")
@@ -760,8 +766,11 @@ class DockedWindow(QWidget):
     def _on_content(self, has: bool) -> None:
         self._has_content = bool(has)
         self._stack.setCurrentWidget(self.history if has else self.empty)
+        for btn, _act in self._collapsible:     # showing a widget grows the window at once: make room first
+            btn.hide()
         self.mascot.setVisible(bool(has))        # the big mascot of the empty state replaces it
         self.btn_copy.setVisible(bool(has) and not self._compact)
+        self._fit_header(self.panel.glass_rect().width())   # bring back the icons that still fit
         self.search.setVisible(bool(has))
         if not has:
             self.search.clear()
@@ -777,7 +786,32 @@ class DockedWindow(QWidget):
         g = self.geometry()
         return QRect(g.left() + m, g.top() + m, g.width() - 2 * m, g.height() - 2 * m - (2 if m else 0))
 
+    def _fit_header(self, glass_w: int) -> None:
+        """Move least-used header icons into the "more" menu until the row fits ``glass_w``."""
+        m = self._root.contentsMargins()
+        avail = glass_w + 2 * self.panel.shadow_margin - m.left() - m.right()   # root margins include the shadow
+        lay = self.header.layout()
+        lay.invalidate()
+        cost = [b.width() + lay.spacing() for b, _act in self._collapsible]
+        # Row width with none of them; computed instead of toggled, so a transient show never grows the window.
+        need = lay.minimumSize().width() - sum(c for (b, _a), c in zip(self._collapsible, cost) if not b.isHidden())
+        hide = len(cost)
+        while hide > 0 and need + cost[hide - 1] <= avail:
+            hide -= 1
+            need += cost[hide]
+        for i, (b, act) in enumerate(self._collapsible):
+            b.setVisible(i >= hide)
+        for b, act in self._collapsible:
+            act.setVisible(b.isHidden())
+            act.setEnabled(b.isEnabled())
+
     def _set_glass_rect(self, glass: "QRect") -> None:
+        self._update_responsive(glass.width())   # before setGeometry, or the header's minimum grows the window
+        self._fit_header(glass.width())
+        # Layouts cache a wider row's minimum until the next event loop pass: drop it now.
+        self.header.updateGeometry()
+        self.panel.updateGeometry()
+        self.layout().activate()
         m = self.panel.shadow_margin
         self.setGeometry(glass.left() - m, glass.top() - m, glass.width() + 2 * m,
                          glass.height() + 2 * m + (2 if m else 0))
@@ -815,7 +849,6 @@ class DockedWindow(QWidget):
             x = area.left() + gap if "left" in self._anchor else area.right() - w - gap + 1
             y = area.bottom() - h - gap + 1 if self._anchor.startswith("bottom") else area.top() + gap
             self._set_glass_rect(QRect(x, y, w, h))
-        self._update_responsive()
 
     def reanchor(self) -> None:                   # kept for older callers
         self._apply_geometry()
@@ -856,8 +889,8 @@ class DockedWindow(QWidget):
             self._float_rect = QRect(*vals)
 
     # ------------------------------------------------------------------ responsive layout
-    def _update_responsive(self) -> None:
-        compact = self.panel.glass_rect().width() < self.COMPACT_BELOW
+    def _update_responsive(self, glass_w: int) -> None:
+        compact = glass_w < self.COMPACT_BELOW
         self._compact = compact
         self.btn_copy.setVisible(self._has_content and not compact)
         self.lang_chip.setVisible(not compact)

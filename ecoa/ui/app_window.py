@@ -403,6 +403,8 @@ class PremiumUI(QObject):
         # PremiumUI is a QObject facade, not a QWidget; menus must be parented
         # to a widget (or left unparented) for PyQt's overload resolution.
         self._quick_positions_menu = QMenu()
+        self._quick_positions_menu.addActions(self.dock.overflow_actions)   # header icons that did not fit
+        self._overflow_sep = self._quick_positions_menu.addSeparator()
         anchor_heading = self._quick_positions_menu.addAction("Posição da visão completa")
         anchor_heading.setEnabled(False)
         self._quick_anchor_actions = add_anchor_actions(self._quick_positions_menu)
@@ -930,6 +932,7 @@ class PremiumUI(QObject):
     @guarded
     def _popup_position_menu(self, global_pos: Any) -> None:
         self._refresh_menu()
+        self._overflow_sep.setVisible(any(a.isVisible() for a in self.dock.overflow_actions))
         self._quick_positions_menu.popup(global_pos)
 
     @guarded
