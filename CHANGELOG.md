@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2 - 2026-12-20
+
+### Added
+- **Echolocation signature:** quiet accent-and-green echo rings sit behind Eco when ready and expand with microphone level while listening.
+
+### Changed
+- **Accessible accent fills:** custom accent colours now keep label contrast at 7:1, with theme-aware fills and edge colours.
+- **Grape-tinted surfaces:** dark and light panels use a subtle purple tint to give the v3 interface a more distinctive identity.
+- **Selection and focused history:** selected text uses an opaque accent with a contrasting label, and chips invert on the focused history card.
+
 ## 0.2.1 - 2026-12-20
 
 ### Added
