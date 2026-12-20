@@ -779,8 +779,9 @@ QPushButton[variant="ghost"][tone="danger"] {
 QPushButton[role="section-header"],
 QPushButton[role="section-header"]:checked {
     background: transparent;
-    border: none;
+    border: 2px solid transparent;    /* reserves the focus ring; the box is the labels' layout */
     padding: 0px;
+    border-radius: {{r_md}};
     min-height: 0px;
     text-align: left;
 }
@@ -832,4 +833,11 @@ QPushButton:focus {
     border-top-color: {{text}};
     border-left-color: {{text}};
     border-right-color: {{text}};
+}
+
+/* Lipless section header: a closed ring. All four sides here, because its :checked rule (more
+   specific than the shared :focus rule above) resets the whole border. */
+QPushButton[role="section-header"]:focus,
+QPushButton[role="section-header"]:checked:focus {
+    border-color: {{text}};
 }

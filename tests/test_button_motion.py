@@ -261,3 +261,52 @@ def test_settings_dialog_opens_without_a_focus_ring(app, monkeypatch):
         app.processEvents()
     finally:
         app.removeEventFilter(uc._installer)
+
+
+def test_settings_nav_and_section_headers_are_keyboard_reachable(app, monkeypatch):
+    QtWidgets = pytest.importorskip("PyQt6.QtWidgets")
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from ecoa.ui.settings_dialog import SettingsDialog
+
+    monkeypatch.setattr(uc, "_installer", None)
+    uc.install_button_motion(app)
+    try:
+        dlg = SettingsDialog({}, None, has_gpu=False)
+        dlg.show()
+        dlg.activateWindow()
+        app.processEvents()
+
+        def tab():
+            QTest.keyClick(app.focusWidget(), Qt.Key.Key_Tab)
+            app.processEvents()
+            return app.focusWidget()
+
+        nav = tab()
+        assert nav.property("role") == "nav" and nav.isChecked()            # nav before the page
+        QTest.keyClick(nav, Qt.Key.Key_Down)
+        assert app.focusWidget().property("role") == "nav" and dlg._stack.currentIndex() == 1
+        stops = [tab() for _ in range(30)]
+        page = dlg._stack.currentWidget()
+        names = [getattr(w, "text", lambda: "")() for w in stops]
+        first_foot = names.index("Cancelar")
+        assert first_foot > 0 and all(page.isAncestorOf(w) or w is page for w in stops[:first_foot])
+        assert names[first_foot + 1] == "Salvar"                             # page, then footer
+
+        dlg.show_page("about")
+        app.processEvents()
+        headers = [b for b in dlg.about_page.findChildren(QtWidgets.QPushButton)
+                   if b.property("role") == "section-header"]
+        assert headers and all(h.focusPolicy() == Qt.FocusPolicy.TabFocus for h in headers)
+        h = headers[0]
+        h.setFocus(Qt.FocusReason.TabFocusReason)
+        size, was = h.sizeHint(), h.isChecked()
+        QTest.keyClick(h, Qt.Key.Key_Space)
+        assert h.isChecked() != was and h.sizeHint() == size                # Space toggles, same box
+        QTest.keyClick(h, Qt.Key.Key_Return)
+        assert h.isChecked() == was                                          # Enter toggles too
+        dlg.close()
+        dlg.deleteLater()
+        app.processEvents()
+    finally:
+        app.removeEventFilter(uc._installer)

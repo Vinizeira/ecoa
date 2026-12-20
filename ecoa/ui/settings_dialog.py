@@ -335,7 +335,6 @@ class SettingsDialog(QDialog):
         self.btn_save.clicked.connect(lambda *_: self._save())
         foot.addWidget(cancel)
         foot.addWidget(self.btn_save)
-        root.addLayout(foot)
 
         from .settings_sections import CleanupPage, MicrophonePage, ModelsPage, WordsPage
 
@@ -352,6 +351,9 @@ class SettingsDialog(QDialog):
         self.add_page("advanced", "Avançado", self._page_performance(values))
         self.about_page = self._page_about(values)
         self.add_page("about", "Sobre && atualizações", self.about_page)
+        # Parented after the pages: a widget joins the Tab chain when it joins the window, so
+        # the order is nav -> page -> Cancelar/Salvar.
+        root.addLayout(foot)
         self.use_gpu.toggled.connect(self.models_page.set_use_gpu)
         for page in (self.models_page, self.mic_page, self.words_page, self.cleanup_page):
             self.add_values_provider(page.values)
@@ -367,7 +369,6 @@ class SettingsDialog(QDialog):
         btn = _role(QPushButton(title), "nav")
         btn.setCheckable(True)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._nav_group.addButton(btn)
         self._nav.insertWidget(self._nav.count() - 1, btn)
         scroll = QScrollArea()
