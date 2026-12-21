@@ -308,6 +308,9 @@ class FocusPill(QWidget):
         show = self._has_text and self._state not in ("loading", "error")
         self.sentence.setVisible(show)
         self.hint.setVisible(not show)
+        # The side pill's height was fixed for the old content; taller content squeezed the buttons onto the edge.
+        if self._vertical and self._fit_vertical_height():
+            self.place()
 
     def apply_state(self, key: str, *, label: str = "", model_ready: bool = True,
                     progress: float | None = None) -> None:
@@ -336,13 +339,19 @@ class FocusPill(QWidget):
             grip.setVisible(not self._vertical)
             grip.raise_()
         if self._vertical:
-            self.setFixedHeight(max(
-                self.VERTICAL_MIN_HEIGHT,
-                self.VERTICAL_PEEK + self._row.sizeHint().height() + 2 * SHADOW + 2,
-            ))
+            self._fit_vertical_height()
         else:
             self.setFixedHeight(self.PEEK + self.HEIGHT + 2 * SHADOW + 2)
         self.place()
+
+    def _fit_vertical_height(self) -> bool:
+        """Size the side pill to its content (which changes with the state); True if it changed."""
+        self._row.invalidate()
+        h = max(self.VERTICAL_MIN_HEIGHT, self.VERTICAL_PEEK + self._row.sizeHint().height())
+        if h == self.height():
+            return False
+        self.setFixedHeight(h)
+        return True
 
     def _window_width(self) -> int:
         return self.VERTICAL_WIDTH if self._vertical else self.glass_width + 2 * SHADOW
@@ -351,7 +360,8 @@ class FocusPill(QWidget):
         self._vertical = self._position in ("left", "right")
         if self._vertical:
             self._row.setDirection(QVBoxLayout.Direction.TopToBottom)
-            self._row.setContentsMargins(14, 36, 14, 14)
+            # The glass ends SHADOW + 2 px (lip) above the panel's bottom: pad from there.
+            self._row.setContentsMargins(14, 36, 14, SHADOW + 2 + 14)
             self._row.setSpacing(10)
             self._row.setStretch(1, 0)
             self._row.setStretch(2, 0)
