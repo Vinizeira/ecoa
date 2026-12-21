@@ -336,6 +336,26 @@ def test_island_position_persists_and_uses_vertical_layout_on_sides(app, ini):
         app.processEvents()
 
 
+def test_side_pill_keeps_actions_inside_the_glass_in_every_state(app, ini):
+    pill = FocusPill(ini())
+    try:
+        pill.set_position("left")
+        pill.show()
+        for key, text in (("loading", False), ("ready", False), ("listening", True),
+                          ("processing", True), ("ready", False), ("error", False)):
+            pill.apply_state(key, label=key, progress=0.5 if key == "loading" else None)
+            pill.set_has_text(text)
+            app.processEvents()
+            pill._row.activate()
+            glass = pill.panel.glass_rect()
+            for btn in (pill.btn_listen, pill.btn_dock, pill.btn_hide):
+                bottom = btn.mapTo(pill.panel, QtCore.QPoint(0, btn.height())).y()
+                assert bottom <= glass.bottom() - 8, (key, btn.objectName(), bottom, glass.bottom())
+    finally:
+        pill.deleteLater()
+        app.processEvents()
+
+
 def test_settings_position_previews_reverts_and_saves(app, ini):
     ui = app_window.PremiumUI(SimpleNamespace(opacity=0.92, font_family="Segoe UI", start_mode="overlay"))
     dialog = app_window.SettingsDialog(ui.preferences, has_gpu=False)
