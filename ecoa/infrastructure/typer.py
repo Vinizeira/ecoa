@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 IDLE_RESET_S = 30.0          # forget the previous final after this much silence
 PASTE_RESTORE_DELAY_S = 0.15  # time the target app gets to read the clipboard
 CLIPBOARD_SETTLE_S = 0.03     # let clipboard owners/listeners see the new data
+LONG_TEXT_CHARS = 300         # longer finals are typed, not pasted (a late paste target lost them)
 TYPE_CHUNK_CHARS = 40
 TYPE_CHUNK_PAUSE_S = 0.01
 
@@ -368,11 +369,16 @@ class TextTyper:
         # The push-to-talk combo (e.g. Ctrl+Alt+Space) may still be physically
         # held: injected keys would then become Ctrl+Alt+<char> shortcuts.
         self._release_modifiers()
-        if self.method == "paste" and self._clipboard is not None and self._clipboard.available:
+        how = "paste"
+        if (self.method == "paste" and len(out) <= LONG_TEXT_CHARS
+                and self._clipboard is not None and self._clipboard.available):
             if not self._paste(out):
+                how = "type (paste failed)"
                 self._type(out)
         else:
+            how = "type"
             self._type(out)
+        log.info("injected %d chars via %s into window %s", len(out), how, _foreground_window())
         self._last_text = out
         self._last_time = time.monotonic()
 
