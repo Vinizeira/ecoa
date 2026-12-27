@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.1 - 2026-12-27
+
+### Changed
+- **Status chip:** the docked window shows whole words, switching to a shorter one when the long one does not fit, never an ellipsis.
+- **Error message:** its buttons are stacked, and a message too long for the window scrolls.
+
+### Fixed
+- **History copy:** the "Copiar" icon is visible on the focused card.
+- **Errors keep the window size:** an error no longer widens or grows the docked window or cuts off the message, with or without history.
+- **Keyboard focus:** the scrolling error message can be reached with Tab and shows a focus ring.
+- **Side pill:** the play button no longer touches the bottom edge of the vertical pill.
+- **Narrow docked window:** it stays 320 px wide once there is history; header buttons that do not fit move to the "more" menu.
+
 ## 0.3.0 - 2026-12-20
 
 ### Added
