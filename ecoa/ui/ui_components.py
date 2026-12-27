@@ -1705,11 +1705,23 @@ class ElidedLabel(QWidget):
             self.updateGeometry()                  # sizeHint follows the text, or the layout keeps the old width
             self.update()
 
-    def shown_text(self) -> str:
+    SLACK = 2   #: spare px a word needs to count as fitting
+    _room: float | None = None
+
+    def set_room(self, width: float) -> None:
+        """Widest this label can get, so ``sizeHint`` follows the word that will be shown."""
+        if width != self._room:
+            self._room = width
+            self.updateGeometry()
+
+    def _fitting(self, width: float) -> str:
         fm = QFontMetricsF(ui_font(self._px))
         options = (self._text, *self._shorter)
-        fitting = next((t for t in options if fm.horizontalAdvance(t) <= self.width()), options[-1])
-        return fm.elidedText(fitting, Qt.TextElideMode.ElideRight, self.width())
+        return next((t for t in options if fm.horizontalAdvance(t) + self.SLACK <= width), options[-1])
+
+    def shown_text(self) -> str:
+        fm = QFontMetricsF(ui_font(self._px))
+        return fm.elidedText(self._fitting(self.width()), Qt.TextElideMode.ElideRight, self.width())
 
     def text(self) -> str:
         return self._text
@@ -1722,7 +1734,9 @@ class ElidedLabel(QWidget):
         return QSize(0, self.height())
 
     def sizeHint(self) -> "QSize":  # noqa: N802
-        return QSize(int(QFontMetricsF(ui_font(self._px)).horizontalAdvance(self._text)) + 2, self.height())
+        text = self._text if self._room is None else self._fitting(self._room)
+        width = QFontMetricsF(ui_font(self._px)).horizontalAdvance(text)
+        return QSize(math.ceil(width) + self.SLACK, self.height())
 
     def _on_theme(self, _t: Theme) -> None:
         self.update()
