@@ -54,7 +54,7 @@ from .ui_components import (
 log = logging.getLogger(__name__)
 
 if QT_AVAILABLE:
-    from PyQt6.QtCore import QPoint, QRect, QRectF, QSettings, Qt, pyqtSignal
+    from PyQt6.QtCore import QPoint, QRect, QRectF, QSettings, QSize, Qt, pyqtSignal
     from PyQt6.QtGui import QAction, QCursor, QFontMetricsF, QGuiApplication, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (
         QFrame,
@@ -62,6 +62,7 @@ if QT_AVAILABLE:
         QLabel,
         QLineEdit,
         QPushButton,
+        QScrollArea,
         QSizePolicy,
         QStackedLayout,
         QVBoxLayout,
@@ -70,6 +71,8 @@ if QT_AVAILABLE:
 else:  # pragma: no cover - stand-ins so the module imports without PyQt6
     class QWidget:  # type: ignore[no-redef]
         pass
+
+    QScrollArea = QWidget
 
     def pyqtSignal(*_a: Any, **_k: Any) -> Any:  # type: ignore[no-redef]
         return None
@@ -437,6 +440,38 @@ _ALLOWED_EDGES = {
 }
 
 
+class _BannerText(QScrollArea):
+    """Error message: full height when there is room, scrolls when there is not."""
+
+    def __init__(self, parent: "QWidget") -> None:
+        super().__init__(parent)
+        self.label = QLabel("")
+        self.label.setWordWrap(True)
+        self.label.setMinimumWidth(1)       # a long path or URL is clipped, never widens the window
+        self.label.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.setWidget(self.label)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+
+    def set_message(self, message: str) -> None:
+        # zero-width break after each "\", so a long Windows path wraps; screen readers get the original
+        self.label.setText(message.replace("\\", "\\\u200b"))
+        self.label.setAccessibleName(message)
+        self.updateGeometry()
+
+    def sizeHint(self) -> "QSize":  # noqa: N802
+        return QSize(0, self.label.heightForWidth(self.viewport().width()))
+
+    def minimumSizeHint(self) -> "QSize":  # noqa: N802
+        return QSize(0, 2 * self.label.fontMetrics().lineSpacing())
+
+    def resizeEvent(self, event: Any) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.updateGeometry()               # the wrapped height depends on the width
+
+
 class GripHint(QWidget):
     """A 32x4 rounded handle at the top-centre of a floating window (subtle 'you can move me')."""
 
@@ -486,6 +521,7 @@ class DockedWindow(QWidget):
     EDGE_GAP = 12      # visible distance between docked glass and the screen edge (px)
     GRIP = 8           # resize hot zone width (px)
     COMPACT_BELOW = 440
+    BODY_MIN_H, LIST_MIN_H = 262, 40   # body floor with history: normally / under the error banner
 
     def __init__(self, settings: "QSettings | None" = None) -> None:
         require_qt()
@@ -604,9 +640,8 @@ class DockedWindow(QWidget):
         bl = QVBoxLayout(self.banner)     # stacked: the two buttons side by side do not fit 320 px
         bl.setContentsMargins(12, 8, 12, 8)
         bl.setSpacing(8)
-        self.banner_text = QLabel("")
-        self.banner_text.setWordWrap(True)
-        self.banner_text.setMinimumWidth(1)       # a long path or URL is clipped, never widens the window
+        self.banner_scroll = _BannerText(self.banner)
+        self.banner_text = self.banner_scroll.label
         self.banner_retry = QPushButton("Tentar de novo")
         self.banner_retry.setProperty("variant", "primary")
         self.banner_retry.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -617,7 +652,7 @@ class DockedWindow(QWidget):
         self.banner_mic.setCursor(Qt.CursorShape.PointingHandCursor)
         self.banner_mic.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.banner_mic.clicked.connect(lambda *_: self.requestPickMic.emit())
-        bl.addWidget(self.banner_text)
+        bl.addWidget(self.banner_scroll)
         bl.addWidget(self.banner_retry)
         bl.addWidget(self.banner_mic)
         self.banner.hide()
@@ -760,13 +795,22 @@ class DockedWindow(QWidget):
         self.mascot.set_standby(key == "ready" and not model_ready)
         self.empty.set_state(key, model_ready=model_ready, message=message, progress=progress)
         self._state_key = key
-        # zero-width break after each "\", so a long Windows path wraps instead of being clipped
-        self.banner_text.setText((message or "Algo deu errado.").replace("\\", "\\\u200b"))
+        self.banner_scroll.set_message(message or "Algo deu errado.")
         self._sync_banner()
 
     def _sync_banner(self) -> None:
         # Error wins: the banner (history view) / empty state (no history) is the one place it shows.
-        self.banner.setVisible(getattr(self, "_state_key", "") == "error" and self._has_content)
+        # The error must not resize the window. With history the body has a fixed floor, which drops
+        # while the banner shows: the list shrinks (and scrolls) to make room for it.
+        show = getattr(self, "_state_key", "") == "error" and self._has_content
+        body, has = self._stack.parentWidget(), self._has_content
+        policy = QSizePolicy.Policy.Ignored if has else QSizePolicy.Policy.Preferred
+        body.setSizePolicy(QSizePolicy.Policy.Preferred, policy)
+        if show:
+            body.setMinimumHeight(self.LIST_MIN_H)      # before showing the banner, or the window grows
+        self.banner.setVisible(show)
+        if not show:
+            body.setMinimumHeight(self.BODY_MIN_H if has else 0)
 
     def set_shortcut_hint(self, combo: str) -> None:
         self.empty.set_shortcut(combo)
