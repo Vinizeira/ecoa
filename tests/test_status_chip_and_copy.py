@@ -65,7 +65,8 @@ def test_status_chip_never_elides(ui, app, width, history):
         shown = chip.shown_text()
         assert shown in (chip.text(), *chip._shorter), (key, width, shown)   # a whole word, never cut
         if key == "ready" and model_ready and width == DockedWindow.DEFAULT_W and not history:
-            assert shown == "Pronto para falar"
+            assert shown == "Pronto para falar"       # no history: no mascot, the long text fits
+        assert ui.dock.mascot.isVisible() == history, (key, width)
         if not (history and key == "error"):    # the error banner's buttons widen a 320 px dock, not the chip
             assert ui.dock.panel.glass_rect().width() == width, key
 
