@@ -514,6 +514,10 @@ QWidget#DockHeader,
 QWidget#EmptyState,
 QWidget#SettingsPage,
 QStackedWidget,
+QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+
 /* Scrolling message (error): the ring of the buttons beside it, on a reserved transparent border. */
 QScrollArea#WrapScrollText {
     border: 2px solid transparent;
@@ -521,10 +525,6 @@ QScrollArea#WrapScrollText {
 
 QScrollArea#WrapScrollText:focus {
     border-color: {{text}};
-}
-
-QScrollArea > QWidget > QWidget {
-    background: transparent;
 }
 
 /* ------------------------------------------------------------------ keycaps (shortcut chips) */
