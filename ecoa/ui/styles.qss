@@ -514,6 +514,15 @@ QWidget#DockHeader,
 QWidget#EmptyState,
 QWidget#SettingsPage,
 QStackedWidget,
+/* Scrolling message (error): the ring of the buttons beside it, on a reserved transparent border. */
+QScrollArea#WrapScrollText {
+    border: 2px solid transparent;
+}
+
+QScrollArea#WrapScrollText:focus {
+    border-color: {{text}};
+}
+
 QScrollArea > QWidget > QWidget {
     background: transparent;
 }
