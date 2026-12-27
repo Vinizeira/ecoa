@@ -19,7 +19,7 @@ from ecoa.infrastructure.hotkeys import combo_labels
 
 from .mascot import MascotView
 from .theme import current_theme
-from .ui_components import QT_AVAILABLE, ProgressStrip, guarded, qcolor, require_qt, subscribe_weak
+from .ui_components import QT_AVAILABLE, ProgressStrip, WrapScrollText, guarded, qcolor, require_qt, subscribe_weak
 
 if QT_AVAILABLE:
     from PyQt6.QtCore import QPointF, Qt, pyqtSignal
@@ -134,15 +134,14 @@ class EmptyState(QWidget):
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.title.setWordWrap(True)
         lay.addWidget(self.title)
-        self.help = _role(QLabel(""), "muted")
-        self.help.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.help.setWordWrap(True)
-        lay.addWidget(self.help)
+        self.help_scroll = WrapScrollText(self, 0)   # a long error message scrolls instead of growing
+        self.help = _role(self.help_scroll.label, "muted")
+        self.help.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+        lay.addWidget(self.help_scroll)
         self.progress = ProgressStrip(self)
         self.progress.setFixedWidth(220)
         self.progress.hide()
         lay.addWidget(self.progress, 0, Qt.AlignmentFlag.AlignHCenter)
-        lay.addSpacing(4)
         self.keys = KeycapRow("<ctrl>+<alt>+l", self)
         lay.addWidget(self.keys)
         lay.addSpacing(4)
@@ -203,8 +202,8 @@ class EmptyState(QWidget):
             help_text = message or "Verifique o microfone e tente de novo."     # shown once, here
         self._state = key
         self.title.setText(title)
-        self.help.setText(help_text)
-        self.help.setVisible(bool(help_text))
+        self.help_scroll.set_message(help_text)
+        self.help_scroll.setVisible(bool(help_text))
         self.button.setText(button)
         self.button.setVisible(bool(button))
         listening = key in ("listening", "speaking")
@@ -222,6 +221,17 @@ class EmptyState(QWidget):
         self.progress.set_value(progress if loading else 0.0)
         self.mascot.apply_app_state(key)
         self.mascot.set_standby(ready and not model_ready)
+        self._fit_mascot()
+
+    def resizeEvent(self, event: Any) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_mascot()
+
+    def _fit_mascot(self) -> None:
+        # While the error shows the window does not grow: the mascot leaves if there is no room for it.
+        self.mascot.show()
+        if self._state == "error":
+            self.mascot.setVisible(self.layout().totalSizeHint().height() <= self.height())
 
 
 class CompactHint(QWidget):
