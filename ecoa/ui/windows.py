@@ -42,19 +42,21 @@ from .ui_components import (
     IconButton,
     StatusDot,
     Toast,
+    WrapScrollText,
     TranscriptionLabel,
     WaveformVisualizer,
     enable_native_backdrop,
     guarded,
     native_backdrop_wanted,
     require_qt,
+    ui_font,
 )
 
 log = logging.getLogger(__name__)
 
 if QT_AVAILABLE:
     from PyQt6.QtCore import QPoint, QRect, QRectF, QSettings, Qt, pyqtSignal
-    from PyQt6.QtGui import QCursor, QGuiApplication, QKeySequence, QShortcut
+    from PyQt6.QtGui import QAction, QCursor, QFontMetricsF, QGuiApplication, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (
         QFrame,
         QHBoxLayout,
@@ -308,6 +310,9 @@ class FocusPill(QWidget):
         show = self._has_text and self._state not in ("loading", "error")
         self.sentence.setVisible(show)
         self.hint.setVisible(not show)
+        # The side pill's height was fixed for the old content; taller content squeezed the buttons onto the edge.
+        if self._vertical and self._fit_vertical_height():
+            self.place()
 
     def apply_state(self, key: str, *, label: str = "", model_ready: bool = True,
                     progress: float | None = None) -> None:
@@ -336,13 +341,19 @@ class FocusPill(QWidget):
             grip.setVisible(not self._vertical)
             grip.raise_()
         if self._vertical:
-            self.setFixedHeight(max(
-                self.VERTICAL_MIN_HEIGHT,
-                self.VERTICAL_PEEK + self._row.sizeHint().height() + 2 * SHADOW + 2,
-            ))
+            self._fit_vertical_height()
         else:
             self.setFixedHeight(self.PEEK + self.HEIGHT + 2 * SHADOW + 2)
         self.place()
+
+    def _fit_vertical_height(self) -> bool:
+        """Size the side pill to its content (which changes with the state); True if it changed."""
+        self._row.invalidate()
+        h = max(self.VERTICAL_MIN_HEIGHT, self.VERTICAL_PEEK + self._row.sizeHint().height())
+        if h == self.height():
+            return False
+        self.setFixedHeight(h)
+        return True
 
     def _window_width(self) -> int:
         return self.VERTICAL_WIDTH if self._vertical else self.glass_width + 2 * SHADOW
@@ -351,7 +362,8 @@ class FocusPill(QWidget):
         self._vertical = self._position in ("left", "right")
         if self._vertical:
             self._row.setDirection(QVBoxLayout.Direction.TopToBottom)
-            self._row.setContentsMargins(14, 36, 14, 14)
+            # The glass ends SHADOW + 2 px (lip) above the panel's bottom: pad from there.
+            self._row.setContentsMargins(14, 36, 14, SHADOW + 2 + 14)
             self._row.setSpacing(10)
             self._row.setStretch(1, 0)
             self._row.setStretch(2, 0)
@@ -475,6 +487,7 @@ class DockedWindow(QWidget):
     EDGE_GAP = 12      # visible distance between docked glass and the screen edge (px)
     GRIP = 8           # resize hot zone width (px)
     COMPACT_BELOW = 440
+    BODY_MIN_H, LIST_MIN_H = 262, 40   # fixed body floor: with history or error / under the error banner
 
     def __init__(self, settings: "QSettings | None" = None) -> None:
         require_qt()
@@ -544,7 +557,7 @@ class DockedWindow(QWidget):
         self.status_chip = _set_role(QFrame(self.header), "statuschip", tone="ready")
         self.status_chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         state_row = QHBoxLayout(self.status_chip)
-        state_row.setContentsMargins(4, 1, 10, 1)
+        state_row.setContentsMargins(4, 1, 6, 1)
         state_row.setSpacing(2)
         self.dot = StatusDot(self.status_chip, diameter=6, color_role="on_role")
         self.dot.setFixedSize(16, 16)
@@ -581,14 +594,20 @@ class DockedWindow(QWidget):
             self.btn_more.mapToGlobal(QPoint(0, self.btn_more.height() + 4))))
         self.btn_settings.clicked.connect(lambda *_: self.requestSettings.emit())
         self.btn_close.clicked.connect(lambda *_: self.requestHide.emit())
+        # Least-used first: when the header does not fit, these move into the "more" menu.
+        self._collapsible = [(b, QAction(b.accessibleName(), self)) for b in (self.btn_read, self.btn_focus)]
+        for b, act in self._collapsible:
+            act.setVisible(False)
+            act.triggered.connect(lambda *_, b=b: b.click())
+        self.overflow_actions = [act for _b, act in self._collapsible]
 
         # Error banner (only when there is history; the empty state carries the message itself).
         self.banner = _set_role(QFrame(self.panel), "banner")
-        bl = QHBoxLayout(self.banner)
-        bl.setContentsMargins(12, 8, 8, 8)
+        bl = QVBoxLayout(self.banner)     # stacked: the two buttons side by side do not fit 320 px
+        bl.setContentsMargins(12, 8, 12, 8)
         bl.setSpacing(8)
-        self.banner_text = QLabel("")
-        self.banner_text.setWordWrap(True)
+        self.banner_scroll = WrapScrollText(self.banner)
+        self.banner_text = self.banner_scroll.label
         self.banner_retry = QPushButton("Tentar de novo")
         self.banner_retry.setProperty("variant", "primary")
         self.banner_retry.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -599,7 +618,7 @@ class DockedWindow(QWidget):
         self.banner_mic.setCursor(Qt.CursorShape.PointingHandCursor)
         self.banner_mic.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.banner_mic.clicked.connect(lambda *_: self.requestPickMic.emit())
-        bl.addWidget(self.banner_text, 1)
+        bl.addWidget(self.banner_scroll)
         bl.addWidget(self.banner_retry)
         bl.addWidget(self.banner_mic)
         self.banner.hide()
@@ -726,11 +745,12 @@ class DockedWindow(QWidget):
         self.model_chip.setText(text or "—")
         self.model_chip.setToolTip(tooltip or "Modelo ativo")
 
-    def apply_state(self, key: str, *, label: str, tooltip: str, model_ready: bool = True,
+    def apply_state(self, key: str, *, label: str, tooltip: str, short: tuple[str, ...] = (),
+                    model_ready: bool = True,
                     progress: float | None = None, message: str = "") -> None:
         self.dot.set_state(key if key in ("loading", "ready", "listening", "speaking", "processing",
                                           "error") else "ready")
-        self.state_label.setText(label)
+        self.state_label.setText(label, *short)
         self.state_label.setToolTip(tooltip)
         tone = {"loading": "loading", "processing": "loading", "error": "error"}.get(key, "ready")
         if key == "ready" and not model_ready:
@@ -739,14 +759,27 @@ class DockedWindow(QWidget):
         _repolish(self.status_chip)
         self.mascot.apply_app_state(key)
         self.mascot.set_standby(key == "ready" and not model_ready)
-        self.empty.set_state(key, model_ready=model_ready, message=message, progress=progress)
         self._state_key = key
-        self.banner_text.setText(message or "Algo deu errado.")
+        self.banner_scroll.set_message(message or "Algo deu errado.")
+        if key == "error":
+            self._sync_banner()     # lower the body floor before the error content shows, or the window grows
+        self.empty.set_state(key, model_ready=model_ready, message=message, progress=progress)
         self._sync_banner()
 
     def _sync_banner(self) -> None:
         # Error wins: the banner (history view) / empty state (no history) is the one place it shows.
-        self.banner.setVisible(getattr(self, "_state_key", "") == "error" and self._has_content)
+        # The error must not resize the window. The body then has a fixed floor and yields: the list
+        # shrinks under the banner, or the empty state drops its mascot and scrolls its message.
+        error = getattr(self, "_state_key", "") == "error"
+        show = error and self._has_content
+        body, fixed = self._stack.parentWidget(), error or self._has_content
+        policy = QSizePolicy.Policy.Ignored if fixed else QSizePolicy.Policy.Preferred
+        body.setSizePolicy(QSizePolicy.Policy.Preferred, policy)
+        if show:
+            body.setMinimumHeight(self.LIST_MIN_H)      # before showing the banner, or the window grows
+        self.banner.setVisible(show)
+        if not show:
+            body.setMinimumHeight(self.BODY_MIN_H if fixed else 0)
 
     def set_shortcut_hint(self, combo: str) -> None:
         self.empty.set_shortcut(combo)
@@ -760,8 +793,11 @@ class DockedWindow(QWidget):
     def _on_content(self, has: bool) -> None:
         self._has_content = bool(has)
         self._stack.setCurrentWidget(self.history if has else self.empty)
+        for btn, _act in self._collapsible:     # showing a widget grows the window at once: make room first
+            btn.hide()
         self.mascot.setVisible(bool(has))        # the big mascot of the empty state replaces it
         self.btn_copy.setVisible(bool(has) and not self._compact)
+        self._fit_header(self.panel.glass_rect().width())   # bring back the icons that still fit
         self.search.setVisible(bool(has))
         if not has:
             self.search.clear()
@@ -777,7 +813,42 @@ class DockedWindow(QWidget):
         g = self.geometry()
         return QRect(g.left() + m, g.top() + m, g.width() - 2 * m, g.height() - 2 * m - (2 if m else 0))
 
+    def _fit_header(self, glass_w: int) -> None:
+        """Move least-used header icons into the "more" menu until the row fits ``glass_w``."""
+        m = self._root.contentsMargins()
+        avail = glass_w + 2 * self.panel.shadow_margin - m.left() - m.right()   # root margins include the shadow
+        lay = self.header.layout()
+        lay.setSpacing(8)
+        lay.invalidate()
+        cost = [b.width() + lay.spacing() for b, _act in self._collapsible]
+        # Row width with none of them; computed instead of toggled, so a transient show never grows the window.
+        need = lay.minimumSize().width() - sum(c for (b, _a), c in zip(self._collapsible, cost) if not b.isHidden())
+        hide = len(cost)
+        while hide > 0 and need + cost[hide - 1] <= avail:
+            hide -= 1
+            need += cost[hide]
+        # Tighten the gaps, never drop a button, when the chip would not hold a short word ("Ouvindo").
+        column = max(self.title.minimumSizeHint().width(), self.status_chip.minimumSizeHint().width())
+        word = QFontMetricsF(ui_font(12)).horizontalAdvance("Ouvindo")
+        if column + avail - need < self.status_chip.minimumSizeHint().width() + word + ElidedLabel.SLACK:
+            lay.setSpacing(2)
+        for i, (b, act) in enumerate(self._collapsible):
+            b.setVisible(i >= hide)
+        lay.invalidate()
+        # The chip hugs the word that fits the title column, not the longest one.
+        self.state_label.set_room(column + avail - lay.minimumSize().width()
+                                  - self.status_chip.minimumSizeHint().width())
+        for b, act in self._collapsible:
+            act.setVisible(b.isHidden())
+            act.setEnabled(b.isEnabled())
+
     def _set_glass_rect(self, glass: "QRect") -> None:
+        self._update_responsive(glass.width())   # before setGeometry, or the header's minimum grows the window
+        self._fit_header(glass.width())
+        # Layouts cache a wider row's minimum until the next event loop pass: drop it now.
+        self.header.updateGeometry()
+        self.panel.updateGeometry()
+        self.layout().activate()
         m = self.panel.shadow_margin
         self.setGeometry(glass.left() - m, glass.top() - m, glass.width() + 2 * m,
                          glass.height() + 2 * m + (2 if m else 0))
@@ -815,7 +886,6 @@ class DockedWindow(QWidget):
             x = area.left() + gap if "left" in self._anchor else area.right() - w - gap + 1
             y = area.bottom() - h - gap + 1 if self._anchor.startswith("bottom") else area.top() + gap
             self._set_glass_rect(QRect(x, y, w, h))
-        self._update_responsive()
 
     def reanchor(self) -> None:                   # kept for older callers
         self._apply_geometry()
@@ -856,8 +926,8 @@ class DockedWindow(QWidget):
             self._float_rect = QRect(*vals)
 
     # ------------------------------------------------------------------ responsive layout
-    def _update_responsive(self) -> None:
-        compact = self.panel.glass_rect().width() < self.COMPACT_BELOW
+    def _update_responsive(self, glass_w: int) -> None:
+        compact = glass_w < self.COMPACT_BELOW
         self._compact = compact
         self.btn_copy.setVisible(self._has_content and not compact)
         self.lang_chip.setVisible(not compact)

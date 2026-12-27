@@ -121,6 +121,9 @@ _STATE_UI: dict[str, tuple[str, str]] = {
 _PILL_LABEL = {"loading": "Carregando", "ready": "Pronto", "listening": "Ouvindo", "speaking": "Ouvindo",
                "processing": "Transcrevendo", "error": "Erro"}
 
+#: docked status chip beside the header mascot holds ~46 px of text: shorter words for the long labels
+_TINY_LABEL = {"Carregando": "Abrindo", "Transcrevendo": "Gerando", "Em espera": "Espera"}
+
 #: states that keep the island (Focus pill) on screen; it hides ISLAND_LINGER_MS after leaving them
 _ISLAND_ACTIVE = ("loading", "listening", "speaking", "processing", "error")
 _ISLAND_DICTATING = ("listening", "speaking", "processing")
@@ -403,6 +406,8 @@ class PremiumUI(QObject):
         # PremiumUI is a QObject facade, not a QWidget; menus must be parented
         # to a widget (or left unparented) for PyQt's overload resolution.
         self._quick_positions_menu = QMenu()
+        self._quick_positions_menu.addActions(self.dock.overflow_actions)   # header icons that did not fit
+        self._overflow_sep = self._quick_positions_menu.addSeparator()
         anchor_heading = self._quick_positions_menu.addAction("Posição da visão completa")
         anchor_heading.setEnabled(False)
         self._quick_anchor_actions = add_anchor_actions(self._quick_positions_menu)
@@ -830,9 +835,15 @@ class PremiumUI(QObject):
         self.pill.btn_listen.setEnabled(not loading)
         self.dock.btn_listen.setEnabled(not loading)
         tooltip = " · ".join(x for x in (message, detail) if x) or label
-        self.dock.apply_state(dot_key, label=label, tooltip=tooltip, model_ready=model_ready,
-                              progress=progress, message=message)
         pill_label = "Em espera" if (key == "ready" and not model_ready) else _PILL_LABEL.get(key, label)
+        if key == "loading" and progress is not None:
+            short = (f"{int(max(0.0, min(1.0, float(progress))) * 100)}%",)
+        elif key == "loading" and detail == "download":
+            short = ("Modelo",)
+        else:
+            short = (pill_label, _TINY_LABEL.get(pill_label, pill_label))
+        self.dock.apply_state(dot_key, label=label, short=short, tooltip=tooltip, model_ready=model_ready,
+                              progress=progress, message=message)
         self.pill.apply_state(key, label=pill_label, model_ready=model_ready, progress=progress)
         self.pill.setToolTip(label if not detail else f"{label} · {detail}")
 
@@ -930,6 +941,7 @@ class PremiumUI(QObject):
     @guarded
     def _popup_position_menu(self, global_pos: Any) -> None:
         self._refresh_menu()
+        self._overflow_sep.setVisible(any(a.isVisible() for a in self.dock.overflow_actions))
         self._quick_positions_menu.popup(global_pos)
 
     @guarded

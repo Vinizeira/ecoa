@@ -82,9 +82,12 @@ try:
     from PyQt6.QtWidgets import (
         QAbstractButton,
         QApplication,
+        QFrame,
         QGraphicsDropShadowEffect,
         QGraphicsEffect,
+        QLabel,
         QPushButton,
+        QScrollArea,
         QSizePolicy,
         QWidget,
     )
@@ -100,6 +103,9 @@ except ImportError as _exc:  # pragma: no cover - depends on the environment
         pass
 
     class QAbstractButton(QWidget):  # type: ignore[no-redef]
+        pass
+
+    class QScrollArea(QWidget):  # type: ignore[no-redef]
         pass
 
     class QObject:  # type: ignore[no-redef]
@@ -1690,6 +1696,7 @@ class ElidedLabel(QWidget):
         require_qt()
         super().__init__(parent)
         self._text = text
+        self._shorter: tuple[str, ...] = ()
         self._px = px
         self._role = color_role
         self._align = Qt.AlignmentFlag.AlignLeft
@@ -1697,10 +1704,30 @@ class ElidedLabel(QWidget):
         self.setFixedHeight(int(QFontMetricsF(ui_font(px)).height()) + 2)
         subscribe_weak(self._on_theme)
 
-    def setText(self, text: str) -> None:  # noqa: N802 - QLabel-like API
-        if text != self._text:
-            self._text = text
+    def setText(self, text: str, *shorter: str) -> None:  # noqa: N802 - QLabel-like API
+        """``shorter``: fallbacks, longest first, shown instead of eliding."""
+        if (text, shorter) != (self._text, self._shorter):
+            self._text, self._shorter = text, shorter
+            self.updateGeometry()                  # sizeHint follows the text, or the layout keeps the old width
             self.update()
+
+    SLACK = 2   #: spare px a word needs to count as fitting
+    _room: float | None = None
+
+    def set_room(self, width: float) -> None:
+        """Widest this label can get, so ``sizeHint`` follows the word that will be shown."""
+        if width != self._room:
+            self._room = width
+            self.updateGeometry()
+
+    def _fitting(self, width: float) -> str:
+        fm = QFontMetricsF(ui_font(self._px))
+        options = (self._text, *self._shorter)
+        return next((t for t in options if fm.horizontalAdvance(t) + self.SLACK <= width), options[-1])
+
+    def shown_text(self) -> str:
+        fm = QFontMetricsF(ui_font(self._px))
+        return fm.elidedText(self._fitting(self.width()), Qt.TextElideMode.ElideRight, self.width())
 
     def text(self) -> str:
         return self._text
@@ -1713,7 +1740,9 @@ class ElidedLabel(QWidget):
         return QSize(0, self.height())
 
     def sizeHint(self) -> "QSize":  # noqa: N802
-        return QSize(int(QFontMetricsF(ui_font(self._px)).horizontalAdvance(self._text)) + 2, self.height())
+        text = self._text if self._room is None else self._fitting(self._room)
+        width = QFontMetricsF(ui_font(self._px)).horizontalAdvance(text)
+        return QSize(math.ceil(width) + self.SLACK, self.height())
 
     def _on_theme(self, _t: Theme) -> None:
         self.update()
@@ -1724,9 +1753,51 @@ class ElidedLabel(QWidget):
         font = ui_font(self._px)
         p.setFont(font)
         p.setPen(qcolor(current_theme().rgba(self._role)))
-        elided = QFontMetricsF(font).elidedText(self._text, Qt.TextElideMode.ElideRight, self.width())
-        p.drawText(QRectF(self.rect()), enum_int(Qt.AlignmentFlag.AlignVCenter, self._align), elided)
+        p.drawText(QRectF(self.rect()), enum_int(Qt.AlignmentFlag.AlignVCenter, self._align), self.shown_text())
         p.end()
+
+
+class WrapScrollText(QScrollArea):
+    """Error message: full height when there is room, scrolls when there is not."""
+
+    def __init__(self, parent: "QWidget", min_lines: int = 2) -> None:
+        super().__init__(parent)
+        self._min_lines = min_lines          # 0: as low as a plain wrapped label
+        self.label = QLabel("")
+        self.label.setWordWrap(True)
+        self.label.setMinimumWidth(1)       # a long path or URL is clipped, never widens the window
+        self.label.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.setWidget(self.label)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.setObjectName("WrapScrollText")          # QSS draws the keyboard focus ring
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.verticalScrollBar().rangeChanged.connect(self._on_range)
+
+    def _on_range(self, _lo: int, hi: int) -> None:
+        # a Tab stop only while there is something to scroll, or a plain help line would take the focus
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus if hi > 0 else Qt.FocusPolicy.NoFocus)
+        if hi <= 0:
+            self.clearFocus()
+
+    def set_message(self, message: str) -> None:
+        # zero-width break after each "\", so a long Windows path wraps; screen readers get the original
+        self.label.setText(message.replace("\\", "\\\u200b"))
+        self.label.setAccessibleName(message)
+        self.updateGeometry()
+
+    def sizeHint(self) -> "QSize":  # noqa: N802
+        return QSize(0, self.label.heightForWidth(self.viewport().width()) + 2 * self.frameWidth())
+
+    def minimumSizeHint(self) -> "QSize":  # noqa: N802
+        lines = self._min_lines * self.label.fontMetrics().lineSpacing()
+        return QSize(0, (lines or self.label.minimumSizeHint().height()) + 2 * self.frameWidth())
+
+    def resizeEvent(self, event: Any) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.updateGeometry()               # the wrapped height depends on the width
 
 
 # =========================================================================== ProgressStrip

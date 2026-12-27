@@ -257,6 +257,7 @@ class HistoryCard(QFrame):
         self.setProperty("tone", tone)
         for w in (self.time_label, self.body, self.btn_copy):
             self._repolish(w)
+        self._refresh_icons()
         self.update()
 
     def set_partial(self, text: str) -> None:
@@ -316,10 +317,11 @@ class HistoryCard(QFrame):
         w.update()
 
     def _refresh_icons(self) -> None:
-        col = to_hex(current_theme().rgba("text_secondary"))
-        self._icon_copy = QIcon(svg_pixmap("copy", col, 14, self.devicePixelRatioF()))
-        self._icon_check = QIcon(svg_pixmap("check", to_hex(current_theme().rgba("success")), 14,
-                                            self.devicePixelRatioF()))
+        # On the focused card the button is filled (QSS), so the icon takes the label's colour.
+        copy, check = ("on_primary", "on_primary") if self._focused else ("text_secondary", "success")
+        th, dpr = current_theme(), self.devicePixelRatioF()
+        self._icon_copy = QIcon(svg_pixmap("copy", to_hex(th.rgba(copy)), 14, dpr))
+        self._icon_check = QIcon(svg_pixmap("check", to_hex(th.rgba(check)), 14, dpr))
         self.btn_copy.setIcon(self._icon_check if self.btn_copy.text() == "Copiado" else self._icon_copy)
 
     def _reset_copy(self) -> None:
