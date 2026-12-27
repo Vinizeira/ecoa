@@ -555,7 +555,7 @@ class DockedWindow(QWidget):
         self.status_chip = _set_role(QFrame(self.header), "statuschip", tone="ready")
         self.status_chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         state_row = QHBoxLayout(self.status_chip)
-        state_row.setContentsMargins(4, 1, 8, 1)
+        state_row.setContentsMargins(4, 1, 6, 1)
         state_row.setSpacing(2)
         self.dot = StatusDot(self.status_chip, diameter=6, color_role="on_role")
         self.dot.setFixedSize(16, 16)
@@ -601,11 +601,12 @@ class DockedWindow(QWidget):
 
         # Error banner (only when there is history; the empty state carries the message itself).
         self.banner = _set_role(QFrame(self.panel), "banner")
-        bl = QHBoxLayout(self.banner)
-        bl.setContentsMargins(12, 8, 8, 8)
+        bl = QVBoxLayout(self.banner)     # stacked: the two buttons side by side do not fit 320 px
+        bl.setContentsMargins(12, 8, 12, 8)
         bl.setSpacing(8)
         self.banner_text = QLabel("")
         self.banner_text.setWordWrap(True)
+        self.banner_text.setMinimumWidth(1)       # a long path or URL is clipped, never widens the window
         self.banner_retry = QPushButton("Tentar de novo")
         self.banner_retry.setProperty("variant", "primary")
         self.banner_retry.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -616,7 +617,7 @@ class DockedWindow(QWidget):
         self.banner_mic.setCursor(Qt.CursorShape.PointingHandCursor)
         self.banner_mic.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.banner_mic.clicked.connect(lambda *_: self.requestPickMic.emit())
-        bl.addWidget(self.banner_text, 1)
+        bl.addWidget(self.banner_text)
         bl.addWidget(self.banner_retry)
         bl.addWidget(self.banner_mic)
         self.banner.hide()
@@ -759,7 +760,8 @@ class DockedWindow(QWidget):
         self.mascot.set_standby(key == "ready" and not model_ready)
         self.empty.set_state(key, model_ready=model_ready, message=message, progress=progress)
         self._state_key = key
-        self.banner_text.setText(message or "Algo deu errado.")
+        # zero-width break after each "\", so a long Windows path wraps instead of being clipped
+        self.banner_text.setText((message or "Algo deu errado.").replace("\\", "\\\u200b"))
         self._sync_banner()
 
     def _sync_banner(self) -> None:
@@ -815,10 +817,14 @@ class DockedWindow(QWidget):
         # Tighten the gaps, never drop a button, when the chip would not hold a short word ("Ouvindo").
         column = max(self.title.minimumSizeHint().width(), self.status_chip.minimumSizeHint().width())
         word = QFontMetricsF(ui_font(12)).horizontalAdvance("Ouvindo")
-        if column + avail - need < self.status_chip.minimumSizeHint().width() + word:
+        if column + avail - need < self.status_chip.minimumSizeHint().width() + word + ElidedLabel.SLACK:
             lay.setSpacing(2)
         for i, (b, act) in enumerate(self._collapsible):
             b.setVisible(i >= hide)
+        lay.invalidate()
+        # The chip hugs the word that fits the title column, not the longest one.
+        self.state_label.set_room(column + avail - lay.minimumSize().width()
+                                  - self.status_chip.minimumSizeHint().width())
         for b, act in self._collapsible:
             act.setVisible(b.isHidden())
             act.setEnabled(b.isEnabled())
