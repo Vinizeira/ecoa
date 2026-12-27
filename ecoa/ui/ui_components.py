@@ -1690,6 +1690,7 @@ class ElidedLabel(QWidget):
         require_qt()
         super().__init__(parent)
         self._text = text
+        self._shorter: tuple[str, ...] = ()
         self._px = px
         self._role = color_role
         self._align = Qt.AlignmentFlag.AlignLeft
@@ -1697,10 +1698,18 @@ class ElidedLabel(QWidget):
         self.setFixedHeight(int(QFontMetricsF(ui_font(px)).height()) + 2)
         subscribe_weak(self._on_theme)
 
-    def setText(self, text: str) -> None:  # noqa: N802 - QLabel-like API
-        if text != self._text:
-            self._text = text
+    def setText(self, text: str, *shorter: str) -> None:  # noqa: N802 - QLabel-like API
+        """``shorter``: fallbacks, longest first, shown instead of eliding."""
+        if (text, shorter) != (self._text, self._shorter):
+            self._text, self._shorter = text, shorter
+            self.updateGeometry()                  # sizeHint follows the text, or the layout keeps the old width
             self.update()
+
+    def shown_text(self) -> str:
+        fm = QFontMetricsF(ui_font(self._px))
+        options = (self._text, *self._shorter)
+        fitting = next((t for t in options if fm.horizontalAdvance(t) <= self.width()), options[-1])
+        return fm.elidedText(fitting, Qt.TextElideMode.ElideRight, self.width())
 
     def text(self) -> str:
         return self._text
@@ -1724,8 +1733,7 @@ class ElidedLabel(QWidget):
         font = ui_font(self._px)
         p.setFont(font)
         p.setPen(qcolor(current_theme().rgba(self._role)))
-        elided = QFontMetricsF(font).elidedText(self._text, Qt.TextElideMode.ElideRight, self.width())
-        p.drawText(QRectF(self.rect()), enum_int(Qt.AlignmentFlag.AlignVCenter, self._align), elided)
+        p.drawText(QRectF(self.rect()), enum_int(Qt.AlignmentFlag.AlignVCenter, self._align), self.shown_text())
         p.end()
 
 
