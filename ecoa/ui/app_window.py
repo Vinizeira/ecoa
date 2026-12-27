@@ -121,8 +121,8 @@ _STATE_UI: dict[str, tuple[str, str]] = {
 _PILL_LABEL = {"loading": "Carregando", "ready": "Pronto", "listening": "Ouvindo", "speaking": "Ouvindo",
                "processing": "Transcrevendo", "error": "Erro"}
 
-#: last-resort words for the docked status chip at the minimum width (~60 px of text)
-_TINY_LABEL = {"loading": "Abrindo", "processing": "Gerando"}
+#: docked status chip beside the header mascot holds ~46 px of text: shorter words for the long labels
+_TINY_LABEL = {"Carregando": "Abrindo", "Transcrevendo": "Gerando", "Em espera": "Espera"}
 
 #: states that keep the island (Focus pill) on screen; it hides ISLAND_LINGER_MS after leaving them
 _ISLAND_ACTIVE = ("loading", "listening", "speaking", "processing", "error")
@@ -839,9 +839,9 @@ class PremiumUI(QObject):
         if key == "loading" and progress is not None:
             short = (f"{int(max(0.0, min(1.0, float(progress))) * 100)}%",)
         elif key == "loading" and detail == "download":
-            short = ("Baixando",)
+            short = ("Modelo",)
         else:
-            short = (pill_label, _TINY_LABEL[key]) if key in _TINY_LABEL else (pill_label,)
+            short = (pill_label, _TINY_LABEL.get(pill_label, pill_label))
         self.dock.apply_state(dot_key, label=label, short=short, tooltip=tooltip, model_ready=model_ready,
                               progress=progress, message=message)
         self.pill.apply_state(key, label=pill_label, model_ready=model_ready, progress=progress)

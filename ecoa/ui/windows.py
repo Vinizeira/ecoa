@@ -23,7 +23,6 @@ Every window paints its own glass via :class:`GlassPanel`; colours/sizes come fr
 from __future__ import annotations
 
 import logging
-import math
 import os
 from typing import Any
 
@@ -556,7 +555,7 @@ class DockedWindow(QWidget):
         self.status_chip = _set_role(QFrame(self.header), "statuschip", tone="ready")
         self.status_chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         state_row = QHBoxLayout(self.status_chip)
-        state_row.setContentsMargins(4, 1, 10, 1)
+        state_row.setContentsMargins(4, 1, 8, 1)
         state_row.setSpacing(2)
         self.dot = StatusDot(self.status_chip, diameter=6, color_role="on_role")
         self.dot.setFixedSize(16, 16)
@@ -781,7 +780,7 @@ class DockedWindow(QWidget):
         self._stack.setCurrentWidget(self.history if has else self.empty)
         for btn, _act in self._collapsible:     # showing a widget grows the window at once: make room first
             btn.hide()
-        self.mascot.hide()                       # _fit_header brings it back if the row has room for it
+        self.mascot.setVisible(bool(has))        # the big mascot of the empty state replaces it
         self.btn_copy.setVisible(bool(has) and not self._compact)
         self._fit_header(self.panel.glass_rect().width())   # bring back the icons that still fit
         self.search.setVisible(bool(has))
@@ -800,30 +799,26 @@ class DockedWindow(QWidget):
         return QRect(g.left() + m, g.top() + m, g.width() - 2 * m, g.height() - 2 * m - (2 if m else 0))
 
     def _fit_header(self, glass_w: int) -> None:
-        """Make room for the status chip: least-used icons go to the "more" menu, then the mascot hides."""
+        """Move least-used header icons into the "more" menu until the row fits ``glass_w``."""
         m = self._root.contentsMargins()
         avail = glass_w + 2 * self.panel.shadow_margin - m.left() - m.right()   # root margins include the shadow
         lay = self.header.layout()
+        lay.setSpacing(8)
         lay.invalidate()
         cost = [b.width() + lay.spacing() for b, _act in self._collapsible]
         # Row width with none of them; computed instead of toggled, so a transient show never grows the window.
         need = lay.minimumSize().width() - sum(c for (b, _a), c in zip(self._collapsible, cost) if not b.isHidden())
-        mascot = self.mascot.width() + lay.spacing()
-        if not self.mascot.isHidden():
-            need -= mascot
-        # Reserve a short state word ("Em espera") so the chip never has to elide. Fixed, so the
-        # buttons do not jump from one state to the next.
-        chip = self.status_chip.minimumSizeHint().width() + math.ceil(
-            QFontMetricsF(ui_font(12)).horizontalAdvance("Em espera"))
-        need += max(0, chip - max(self.title.minimumSizeHint().width(), self.status_chip.minimumSizeHint().width()))
         hide = len(cost)
         while hide > 0 and need + cost[hide - 1] <= avail:
             hide -= 1
             need += cost[hide]
+        # Tighten the gaps, never drop a button, when the chip would not hold a short word ("Ouvindo").
+        column = max(self.title.minimumSizeHint().width(), self.status_chip.minimumSizeHint().width())
+        word = QFontMetricsF(ui_font(12)).horizontalAdvance("Ouvindo")
+        if column + avail - need < self.status_chip.minimumSizeHint().width() + word:
+            lay.setSpacing(2)
         for i, (b, act) in enumerate(self._collapsible):
             b.setVisible(i >= hide)
-        # The mascot is decoration: it never costs an icon. Without history the empty state has its own.
-        self.mascot.setVisible(getattr(self, "_has_content", False) and need + mascot <= avail)
         for b, act in self._collapsible:
             act.setVisible(b.isHidden())
             act.setEnabled(b.isEnabled())
