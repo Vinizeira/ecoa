@@ -23,6 +23,7 @@ Every window paints its own glass via :class:`GlassPanel`; colours/sizes come fr
 from __future__ import annotations
 
 import logging
+import math
 import os
 from typing import Any
 
@@ -48,13 +49,14 @@ from .ui_components import (
     guarded,
     native_backdrop_wanted,
     require_qt,
+    ui_font,
 )
 
 log = logging.getLogger(__name__)
 
 if QT_AVAILABLE:
     from PyQt6.QtCore import QPoint, QRect, QRectF, QSettings, Qt, pyqtSignal
-    from PyQt6.QtGui import QAction, QCursor, QGuiApplication, QKeySequence, QShortcut
+    from PyQt6.QtGui import QAction, QCursor, QFontMetricsF, QGuiApplication, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (
         QFrame,
         QHBoxLayout,
@@ -742,11 +744,12 @@ class DockedWindow(QWidget):
         self.model_chip.setText(text or "—")
         self.model_chip.setToolTip(tooltip or "Modelo ativo")
 
-    def apply_state(self, key: str, *, label: str, tooltip: str, model_ready: bool = True,
+    def apply_state(self, key: str, *, label: str, tooltip: str, short: tuple[str, ...] = (),
+                    model_ready: bool = True,
                     progress: float | None = None, message: str = "") -> None:
         self.dot.set_state(key if key in ("loading", "ready", "listening", "speaking", "processing",
                                           "error") else "ready")
-        self.state_label.setText(label)
+        self.state_label.setText(label, *short)
         self.state_label.setToolTip(tooltip)
         tone = {"loading": "loading", "processing": "loading", "error": "error"}.get(key, "ready")
         if key == "ready" and not model_ready:
@@ -778,7 +781,7 @@ class DockedWindow(QWidget):
         self._stack.setCurrentWidget(self.history if has else self.empty)
         for btn, _act in self._collapsible:     # showing a widget grows the window at once: make room first
             btn.hide()
-        self.mascot.setVisible(bool(has))        # the big mascot of the empty state replaces it
+        self.mascot.hide()                       # _fit_header brings it back if the row has room for it
         self.btn_copy.setVisible(bool(has) and not self._compact)
         self._fit_header(self.panel.glass_rect().width())   # bring back the icons that still fit
         self.search.setVisible(bool(has))
@@ -797,7 +800,7 @@ class DockedWindow(QWidget):
         return QRect(g.left() + m, g.top() + m, g.width() - 2 * m, g.height() - 2 * m - (2 if m else 0))
 
     def _fit_header(self, glass_w: int) -> None:
-        """Move least-used header icons into the "more" menu until the row fits ``glass_w``."""
+        """Make room for the status chip: least-used icons go to the "more" menu, then the mascot hides."""
         m = self._root.contentsMargins()
         avail = glass_w + 2 * self.panel.shadow_margin - m.left() - m.right()   # root margins include the shadow
         lay = self.header.layout()
@@ -805,12 +808,22 @@ class DockedWindow(QWidget):
         cost = [b.width() + lay.spacing() for b, _act in self._collapsible]
         # Row width with none of them; computed instead of toggled, so a transient show never grows the window.
         need = lay.minimumSize().width() - sum(c for (b, _a), c in zip(self._collapsible, cost) if not b.isHidden())
+        mascot = self.mascot.width() + lay.spacing()
+        if not self.mascot.isHidden():
+            need -= mascot
+        # Reserve a short state word ("Em espera") so the chip never has to elide. Fixed, so the
+        # buttons do not jump from one state to the next.
+        chip = self.status_chip.minimumSizeHint().width() + math.ceil(
+            QFontMetricsF(ui_font(12)).horizontalAdvance("Em espera"))
+        need += max(0, chip - max(self.title.minimumSizeHint().width(), self.status_chip.minimumSizeHint().width()))
         hide = len(cost)
         while hide > 0 and need + cost[hide - 1] <= avail:
             hide -= 1
             need += cost[hide]
         for i, (b, act) in enumerate(self._collapsible):
             b.setVisible(i >= hide)
+        # The mascot is decoration: it never costs an icon. Without history the empty state has its own.
+        self.mascot.setVisible(getattr(self, "_has_content", False) and need + mascot <= avail)
         for b, act in self._collapsible:
             act.setVisible(b.isHidden())
             act.setEnabled(b.isEnabled())
