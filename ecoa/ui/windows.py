@@ -48,13 +48,14 @@ from .ui_components import (
     guarded,
     native_backdrop_wanted,
     require_qt,
+    ui_font,
 )
 
 log = logging.getLogger(__name__)
 
 if QT_AVAILABLE:
     from PyQt6.QtCore import QPoint, QRect, QRectF, QSettings, Qt, pyqtSignal
-    from PyQt6.QtGui import QAction, QCursor, QGuiApplication, QKeySequence, QShortcut
+    from PyQt6.QtGui import QAction, QCursor, QFontMetricsF, QGuiApplication, QKeySequence, QShortcut
     from PyQt6.QtWidgets import (
         QFrame,
         QHBoxLayout,
@@ -554,7 +555,7 @@ class DockedWindow(QWidget):
         self.status_chip = _set_role(QFrame(self.header), "statuschip", tone="ready")
         self.status_chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         state_row = QHBoxLayout(self.status_chip)
-        state_row.setContentsMargins(4, 1, 10, 1)
+        state_row.setContentsMargins(4, 1, 8, 1)
         state_row.setSpacing(2)
         self.dot = StatusDot(self.status_chip, diameter=6, color_role="on_role")
         self.dot.setFixedSize(16, 16)
@@ -742,11 +743,12 @@ class DockedWindow(QWidget):
         self.model_chip.setText(text or "—")
         self.model_chip.setToolTip(tooltip or "Modelo ativo")
 
-    def apply_state(self, key: str, *, label: str, tooltip: str, model_ready: bool = True,
+    def apply_state(self, key: str, *, label: str, tooltip: str, short: tuple[str, ...] = (),
+                    model_ready: bool = True,
                     progress: float | None = None, message: str = "") -> None:
         self.dot.set_state(key if key in ("loading", "ready", "listening", "speaking", "processing",
                                           "error") else "ready")
-        self.state_label.setText(label)
+        self.state_label.setText(label, *short)
         self.state_label.setToolTip(tooltip)
         tone = {"loading": "loading", "processing": "loading", "error": "error"}.get(key, "ready")
         if key == "ready" and not model_ready:
@@ -801,6 +803,7 @@ class DockedWindow(QWidget):
         m = self._root.contentsMargins()
         avail = glass_w + 2 * self.panel.shadow_margin - m.left() - m.right()   # root margins include the shadow
         lay = self.header.layout()
+        lay.setSpacing(8)
         lay.invalidate()
         cost = [b.width() + lay.spacing() for b, _act in self._collapsible]
         # Row width with none of them; computed instead of toggled, so a transient show never grows the window.
@@ -809,6 +812,11 @@ class DockedWindow(QWidget):
         while hide > 0 and need + cost[hide - 1] <= avail:
             hide -= 1
             need += cost[hide]
+        # Tighten the gaps, never drop a button, when the chip would not hold a short word ("Ouvindo").
+        column = max(self.title.minimumSizeHint().width(), self.status_chip.minimumSizeHint().width())
+        word = QFontMetricsF(ui_font(12)).horizontalAdvance("Ouvindo")
+        if column + avail - need < self.status_chip.minimumSizeHint().width() + word:
+            lay.setSpacing(2)
         for i, (b, act) in enumerate(self._collapsible):
             b.setVisible(i >= hide)
         for b, act in self._collapsible:
